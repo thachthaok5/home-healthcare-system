@@ -1,8 +1,11 @@
 import { createRoot } from 'react-dom/client';
 import { ConfigProvider, App as AntdApp } from 'antd';
 import App from './App.tsx';
+import CustomerPortal from './components/portal/CustomerPortal.tsx';
 import 'leaflet/dist/leaflet.css';
 import './index.css';
+
+const isPortalRoute = window.location.pathname.toLowerCase().startsWith('/portal');
 
 createRoot(document.getElementById('root')!).render(
   <ConfigProvider
@@ -22,7 +25,7 @@ createRoot(document.getElementById('root')!).render(
     }}
   >
     <AntdApp>
-      <App />
+      {isPortalRoute ? <CustomerPortal /> : <App />}
     </AntdApp>
   </ConfigProvider>
 );

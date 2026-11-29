@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   LayoutDashboard,
   Sparkles,
@@ -18,6 +18,7 @@ import {
   Siren,
   ArrowRight,
   Flame,
+  ExternalLink,
 } from 'lucide-react';
 import {
   AICandidate,
@@ -67,7 +68,9 @@ export function App() {
   const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastAction, setToastAction] = useState<{ label: string; onClick: () => void } | null>(null);
   const [highlightedAssignmentId, setHighlightedAssignmentId] = useState<string | null>(null);
+  const knownPendingIdsRef = useRef<Set<number> | null>(null);
 
   // Operational State from Backend API
   const [staffList, setStaffList] = useState<MedicalStaff[]>([]);
@@ -102,12 +105,22 @@ export function App() {
     }[]
   >([]);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3500);
-  };
+  const showToast = useCallback(
+    (msg: string, action?: { label: string; onClick: () => void }) => {
+      setToastMessage(msg);
+      setToastAction(action || null);
+      setTimeout(() => {
+        setToastMessage((prev) => {
+          if (prev === msg) {
+            setToastAction(null);
+            return null;
+          }
+          return prev;
+        });
+      }, action ? 8000 : 3500);
+    },
+    []
+  );
 
   // Navigate between the 6 distinct pages and sync browser URL path
   const handleNavigate = useCallback((route: CareFlowRoute, requestId?: string) => {
@@ -131,9 +144,9 @@ export function App() {
   }, []);
 
   // Fetch initial state & KPIs from FastAPI backend
-  const fetchSystemState = useCallback(async () => {
+  const fetchSystemState = useCallback(async (silent = false) => {
     try {
-      setIsLoading(true);
+      if (!silent) setIsLoading(true);
       const dateQs = selectedDate ? `?target_date=${selectedDate}` : '';
       const [stateRes, kpiRes] = await Promise.all([
         fetch(`/api/v1/coordinator/dispatch-state${dateQs}`),
@@ -182,13 +195,90 @@ export function App() {
     } catch (err) {
       console.error('Error fetching CareFlow state:', err);
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   }, [selectedDate]);
 
   useEffect(() => {
-    fetchSystemState();
+    fetchSystemState(false);
   }, [fetchSystemState]);
+
+  // Poll pending service requests every 10s so Coordinator receives Portal requests immediately
+  useEffect(() => {
+    const pollPendingRequests = async () => {
+      if (document.visibilityState === 'hidden') return;
+      try {
+        const res = await fetch('/api/v1/service-requests?status_filter=pending&limit=20');
+        if (!res.ok || !(res.headers.get('content-type') || '').includes('application/json')) {
+          return;
+        }
+        const pendingList: {
+          request_id: number;
+          customer_name?: string | null;
+          preferred_start: string;
+        }[] = await res.json();
+
+        const currentIds = new Set(pendingList.map((r) => r.request_id));
+        if (knownPendingIdsRef.current === null) {
+          knownPendingIdsRef.current = currentIds;
+          return;
+        }
+
+        const newRequests = pendingList.filter(
+          (r) => !knownPendingIdsRef.current!.has(r.request_id)
+        );
+        knownPendingIdsRef.current = currentIds;
+
+        if (newRequests.length === 0) return;
+
+        const latest = newRequests[0];
+        const reqDate = new Date(latest.preferred_start);
+        const vnDateYmd = Number.isNaN(reqDate.getTime())
+          ? ''
+          : new Intl.DateTimeFormat('en-CA', {
+              timeZone: 'Asia/Ho_Chi_Minh',
+              year: 'numeric',
+              month: '2-digit',
+              day: '2-digit',
+            }).format(reqDate);
+        const vnDateDdMm = Number.isNaN(reqDate.getTime())
+          ? ''
+          : new Intl.DateTimeFormat('vi-VN', {
+              timeZone: 'Asia/Ho_Chi_Minh',
+              day: '2-digit',
+              month: '2-digit',
+            }).format(reqDate);
+
+        if (vnDateYmd && vnDateYmd === selectedDate) {
+          await fetchSystemState(true);
+          showToast(
+            `Yêu cầu mới REQ-${latest.request_id} từ khách hàng ${latest.customer_name || 'Khách hàng'}`
+          );
+        } else if (vnDateYmd) {
+          showToast(
+            `Yêu cầu mới REQ-${latest.request_id} từ khách hàng ${latest.customer_name || 'Khách hàng'} (ngày ${vnDateDdMm})`,
+            {
+              label: `Xem ngày ${vnDateDdMm}`,
+              onClick: () => {
+                setSelectedDate(vnDateYmd);
+                setToastMessage(null);
+                setToastAction(null);
+              },
+            }
+          );
+        }
+      } catch {
+        // Ignore transient polling errors
+      }
+    };
+
+    void pollPendingRequests();
+    const timer = window.setInterval(() => {
+      void pollPendingRequests();
+    }, 10_000);
+
+    return () => window.clearInterval(timer);
+  }, [selectedDate, fetchSystemState, showToast]);
 
   // Update DSS weights via backend
   const handleUpdateWeights = async (newWeights: DSSWeights) => {
@@ -676,8 +766,18 @@ export function App() {
           </nav>
         </div>
 
-        {/* Sidebar Footer: Settings & Coordinator Profile Summary */}
+        {/* Sidebar Footer: Portal Link, Settings & Coordinator Profile Summary */}
         <div className="p-3 border-t border-line space-y-2">
+          <a
+            href="/portal"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] font-medium text-brand-700 bg-brand-50/70 hover:bg-brand-100 border border-brand-200 transition-colors"
+          >
+            <span>Mở Cổng khách hàng</span>
+            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+          </a>
+
           <button
             type="button"
             onClick={() => setSettingsModalOpen(true)}
@@ -815,7 +915,7 @@ export function App() {
             {/* Refresh State Button */}
             <button
               type="button"
-              onClick={fetchSystemState}
+              onClick={() => void fetchSystemState(false)}
               className="p-2 rounded-lg border border-line bg-white text-muted hover:text-brand-600 cursor-pointer"
               title="Làm mới dữ liệu điều phối"
             >
@@ -829,9 +929,21 @@ export function App() {
           <div className="fixed bottom-5 right-5 z-50 bg-ink text-white px-4 py-3 rounded-lg shadow-lg border border-brand-600 flex items-center gap-2.5 text-[13px]">
             <CheckCircle2 className="w-4 h-4 text-ok shrink-0" />
             <span>{toastMessage}</span>
+            {toastAction && (
+              <button
+                type="button"
+                onClick={toastAction.onClick}
+                className="ml-2 px-2.5 py-1 rounded bg-brand-600 hover:bg-brand-700 text-white text-[12px] font-semibold cursor-pointer shrink-0"
+              >
+                {toastAction.label}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setToastMessage(null)}
+              onClick={() => {
+                setToastMessage(null);
+                setToastAction(null);
+              }}
               className="text-line-strong hover:text-white ml-2 cursor-pointer"
             >
               <X className="w-4 h-4" />
