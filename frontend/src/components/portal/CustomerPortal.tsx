@@ -214,12 +214,12 @@ const SectionHeading: React.FC<{ index: number; title: string; hint?: React.Reac
   title,
   hint,
 }) => (
-  <div className="flex items-baseline gap-2.5 mb-3">
-    <span className="font-display text-[13px] font-semibold text-brand-600 tabular-nums w-4 shrink-0">
+  <div className="flex items-baseline gap-2 mb-2">
+    <span className="font-display text-[12.5px] font-semibold text-brand-600 tabular-nums w-3.5 shrink-0">
       {index}
     </span>
     <div className="min-w-0">
-      <h3 className="font-display font-semibold text-[15px] text-ink m-0 leading-tight">{title}</h3>
+      <h3 className="font-display font-semibold text-[14.5px] text-ink m-0 leading-tight">{title}</h3>
       {hint ? <p className="text-[12.5px] text-muted m-0 mt-0.5">{hint}</p> : null}
     </div>
   </div>
@@ -240,7 +240,7 @@ const ServiceCardPicker: React.FC<ServiceCardPickerProps> = ({ services, value, 
     <div
       role="radiogroup"
       aria-label="Dịch vụ chăm sóc"
-      className="grid grid-cols-1 min-[769px]:grid-cols-2 gap-2"
+      className="grid grid-cols-1 min-[769px]:grid-cols-2 gap-1.5"
     >
       {services.map((srv) => {
         const selected = value === srv.service_id;
@@ -253,29 +253,28 @@ const ServiceCardPicker: React.FC<ServiceCardPickerProps> = ({ services, value, 
             aria-checked={selected}
             aria-label={`${srv.service_name}, khoảng ${srv.default_duration} phút${price ? `, ${price}` : ''}`}
             onClick={() => onChange?.(srv.service_id)}
-            className={`cf-option relative text-left rounded-xl px-3.5 py-3 cursor-pointer min-w-0 ${
+            title={srv.service_name}
+            className={`cf-option text-left rounded-lg cursor-pointer min-w-0 flex items-center gap-2.5 ${
               selected ? 'is-selected' : ''
             }`}
+            style={{ padding: '8px 12px' }}
           >
             <span
               aria-hidden
-              className="cf-option-check absolute top-3 right-3 w-[18px] h-[18px] rounded-full flex items-center justify-center"
+              className="cf-option-check w-[14px] h-[14px] rounded-full flex items-center justify-center shrink-0"
             >
-              {selected ? <CheckOutlined style={{ fontSize: 10, color: '#fff' }} /> : null}
+              {selected ? <CheckOutlined style={{ fontSize: 8, color: '#fff' }} /> : null}
             </span>
-            <span className="block font-semibold text-[14px] text-ink leading-snug pr-6 break-words">
-              {srv.service_name}
-            </span>
-            {srv.description && !srv.description.includes(srv.service_name) ? (
-              <span className="block text-[12px] text-muted truncate mt-0.5" title={srv.description}>
-                {srv.description}
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold text-[13.5px] text-ink leading-5 truncate">
+                {srv.service_name}
               </span>
-            ) : null}
-            <span className="flex flex-wrap items-center justify-between gap-x-2 mt-2 text-[12.5px]">
-              <span className="text-muted">Khoảng {srv.default_duration} phút</span>
-              {price ? (
-                <span className="font-display font-medium text-ink tabular-nums">{price}</span>
-              ) : null}
+              <span className="flex items-center justify-between gap-2 text-[12px] leading-4 mt-0.5">
+                <span className="text-muted">{srv.default_duration} phút</span>
+                {price ? (
+                  <span className="font-display font-medium text-ink-soft tabular-nums">{price}</span>
+                ) : null}
+              </span>
             </span>
           </button>
         );
@@ -423,7 +422,17 @@ const PORTAL_CSS = `
   .cf-customer:hover { background: var(--color-brand-50); }
   .cf-customer:focus-visible { outline: 2px solid #1A73A0; outline-offset: -2px; }
 
-  .cf-slot.is-active { border-color: #1A73A0 !important; color: #155F80 !important; background: #F2F9FC !important; }
+  .cf-form .ant-form-item { margin-bottom: 12px; }
+  .cf-form .ant-form-item-label { padding-bottom: 2px !important; }
+  .cf-form .ant-form-item-extra { min-height: 0; margin-top: 2px; }
+  .cf-chip:disabled { opacity: .45; cursor: not-allowed; }
+  .cf-link { background: none; border: 0; padding: 0; color: #1A73A0; cursor: pointer; }
+  .cf-link:hover { text-decoration: underline; }
+  .cf-link:focus-visible { outline: 2px solid #1A73A0; outline-offset: 2px; border-radius: 4px; }
+  .cf-more .ant-collapse-header { padding: 4px 8px !important; }
+  @media (min-width: 1024px) {
+    .cf-submit-bar { position: sticky; bottom: 0; z-index: 2; box-shadow: 0 -1px 0 var(--color-line); }
+  }
 
   @media (prefers-reduced-motion: reduce) {
     .cf-row.is-new, .cf-live-dot { animation: none; }
@@ -456,6 +465,7 @@ export const CustomerPortal: React.FC = () => {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [highlightedRequestId, setHighlightedRequestId] = useState<number | null>(null);
+  const [showCustomTime, setShowCustomTime] = useState<boolean>(false);
   const requestCardRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
   const activeCustomer = useMemo(
@@ -912,6 +922,14 @@ export const CustomerPortal: React.FC = () => {
     );
   };
 
+  const activeSlot = QUICK_SLOTS.find(
+    (slot) =>
+      watchedStartTime?.hour() === slot.start &&
+      watchedStartTime?.minute() === 0 &&
+      watchedEndTime?.hour() === slot.end &&
+      watchedEndTime?.minute() === 0
+  );
+
   const summaryDate =
     watchedDate && watchedStartTime && watchedEndTime
       ? `${formatVnWeekdayDate(
@@ -965,13 +983,13 @@ export const CustomerPortal: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left: booking sheet */}
           <section className="lg:col-span-5 bg-white rounded-2xl border border-line" aria-labelledby="cf-book">
-            <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-line">
+            <div className="px-5 sm:px-6 pt-4 pb-3 border-b border-line">
               <h2 id="cf-book" className="font-display font-semibold text-[17px] text-ink m-0">
                 Đặt lịch mới
               </h2>
             </div>
 
-            <div className="px-5 sm:px-6 py-5">
+            <div className="px-5 sm:px-6 pt-4">
               {servicesError ? (
                 <Alert
                   type="error"
@@ -998,32 +1016,93 @@ export const CustomerPortal: React.FC = () => {
                 form={form}
                 layout="vertical"
                 onFinish={handleSubmitRequest}
+                onFinishFailed={({ errorFields }) => {
+                  // Lỗi ở giờ tuỳ chọn đang bị ẩn thì mở ra để người dùng thấy
+                  if (errorFields.some((f) => f.name[0] === 'start_time' || f.name[0] === 'end_time')) {
+                    setShowCustomTime(true);
+                  }
+                }}
                 requiredMark={false}
+                className="cf-form"
               >
                 <SectionHeading index={1} title="Chọn dịch vụ" />
                 <Form.Item
                   name="service_id"
                   rules={[{ required: true, message: 'Vui lòng chọn dịch vụ cần chăm sóc.' }]}
-                  className="!mb-6"
                 >
                   <ServiceCardPicker services={services} />
                 </Form.Item>
 
-                <SectionHeading index={2} title="Chọn thời gian" hint="Khung giờ bạn muốn nhân viên đến." />
+                <SectionHeading index={2} title="Chọn thời gian" />
                 <Form.Item
                   name="preferred_date"
-                  label="Ngày"
                   rules={[{ required: true, message: 'Vui lòng chọn ngày mong muốn.' }]}
+                  className="!mb-2"
                 >
                   <DatePicker
                     style={{ width: '100%' }}
-                    format="DD/MM/YYYY"
+                    format={(d: Dayjs) => formatVnWeekdayDate(`${d.format('YYYY-MM-DD')}T12:00:00+07:00`)}
+                    inputReadOnly
                     placeholder="Chọn ngày"
+                    aria-label="Ngày mong muốn"
+                    allowClear={false}
                     disabledDate={(current) => Boolean(current && current < dayjs().startOf('day'))}
                   />
                 </Form.Item>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div
+                  role="radiogroup"
+                  aria-label="Khung giờ"
+                  className="grid grid-cols-4 gap-1.5 mb-1.5"
+                >
+                  {QUICK_SLOTS.map((slot) => {
+                    const passed = isTodaySelected && dayjs().hour() >= slot.start;
+                    const active =
+                      watchedStartTime?.hour() === slot.start &&
+                      watchedStartTime?.minute() === 0 &&
+                      watchedEndTime?.hour() === slot.end &&
+                      watchedEndTime?.minute() === 0;
+                    const [name, range] = slot.label.split(' ');
+                    return (
+                      <button
+                        key={slot.label}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        aria-label={slot.label}
+                        disabled={passed}
+                        onClick={() => applyQuickSlot(slot.start, slot.end)}
+                        className={`cf-option cf-chip rounded-lg py-1.5 px-1 text-center min-w-0 ${
+                          active ? 'is-selected' : ''
+                        }`}
+                      >
+                        <span className="block text-[13px] font-semibold text-ink leading-tight">{name}</span>
+                        <span className="block text-[11.5px] text-muted tabular-nums leading-tight mt-0.5 whitespace-nowrap">
+                          {isMobile ? `${slot.start}–${slot.end}h` : range}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 mb-3 min-h-[22px]">
+                  <span className="text-[12.5px] text-muted tabular-nums">
+                    {watchedStartTime && watchedEndTime && !activeSlot
+                      ? `Giờ khác: ${watchedStartTime.format('HH:mm')} – ${watchedEndTime.format('HH:mm')}`
+                      : ''}
+                  </span>
+                  <button
+                    type="button"
+                    className="cf-link text-[12.5px] font-semibold"
+                    aria-expanded={showCustomTime}
+                    onClick={() => setShowCustomTime((v) => !v)}
+                  >
+                    {showCustomTime ? 'Ẩn giờ khác' : 'Giờ khác'}
+                  </button>
+                </div>
+
+                {/* Luôn mount để giữ giá trị mặc định và validation; chỉ ẩn khi chưa mở "Giờ khác" */}
+                <div className="grid grid-cols-2 gap-3" hidden={!showCustomTime}>
                   <Form.Item
                     name="start_time"
                     label="Từ"
@@ -1069,69 +1148,43 @@ export const CustomerPortal: React.FC = () => {
                   </Form.Item>
                 </div>
 
-                <div className="flex flex-wrap gap-1.5 -mt-2 mb-4" aria-label="Chọn nhanh khung giờ">
-                  {QUICK_SLOTS.map((slot) => {
-                    const passed = isTodaySelected && dayjs().hour() >= slot.start;
-                    const active =
-                      watchedStartTime?.hour() === slot.start &&
-                      watchedStartTime?.minute() === 0 &&
-                      watchedEndTime?.hour() === slot.end &&
-                      watchedEndTime?.minute() === 0;
-                    return (
-                      <Button
-                        key={slot.label}
-                        size="small"
-                        shape="round"
-                        className={`cf-slot ${active ? 'is-active' : ''}`}
-                        aria-pressed={active}
-                        disabled={passed}
-                        onClick={() => applyQuickSlot(slot.start, slot.end)}
-                      >
-                        {slot.label}
-                      </Button>
-                    );
-                  })}
-                </div>
-
                 {durationWarning ? (
-                  <Alert type="warning" showIcon message={durationWarning} className="mb-4" />
+                  <Alert type="warning" showIcon message={durationWarning} className="!mb-3" />
                 ) : null}
 
-                <div className="h-px bg-line my-5" />
-
                 <SectionHeading index={3} title="Địa chỉ chăm sóc" />
-                <Form.Item
-                  name="address"
-                  label="Số nhà, tên đường"
-                  rules={[
-                    { required: true, message: 'Vui lòng nhập địa chỉ.' },
-                    { whitespace: true, message: 'Địa chỉ không được để trống.' },
-                  ]}
-                  extra={
-                    addressModifiedFromProfile ? (
-                      <span className="text-[12px] text-muted">
-                        Vị trí trên bản đồ vẫn lấy theo hồ sơ khách hàng (dữ liệu demo).
-                      </span>
-                    ) : null
-                  }
-                >
-                  <Input placeholder="Số nhà, tên đường..." />
-                </Form.Item>
+                <div className="grid grid-cols-1 min-[769px]:grid-cols-[3fr_2fr] gap-x-3">
+                  <Form.Item
+                    name="address"
+                    rules={[
+                      { required: true, message: 'Vui lòng nhập địa chỉ.' },
+                      { whitespace: true, message: 'Địa chỉ không được để trống.' },
+                    ]}
+                    extra={
+                      addressModifiedFromProfile ? (
+                        <span className="text-[12px] text-muted">
+                          Vị trí trên bản đồ vẫn lấy theo hồ sơ (dữ liệu demo).
+                        </span>
+                      ) : null
+                    }
+                  >
+                    <Input placeholder="Số nhà, tên đường" aria-label="Số nhà, tên đường" />
+                  </Form.Item>
 
-                <Form.Item
-                  name="district_code"
-                  label="Phường (TP. Nha Trang)"
-                  rules={[{ required: true, message: 'Vui lòng chọn phường.' }]}
-                >
-                  <Select
-                    options={NHA_TRANG_WARDS.map((w) => ({
-                      value: w.code,
-                      label: `Phường ${w.label}`,
-                    }))}
-                  />
-                </Form.Item>
-
-                <div className="h-px bg-line my-5" />
+                  <Form.Item
+                    name="district_code"
+                    rules={[{ required: true, message: 'Vui lòng chọn phường.' }]}
+                  >
+                    <Select
+                      aria-label="Phường (TP. Nha Trang)"
+                      placeholder="Phường"
+                      options={NHA_TRANG_WARDS.map((w) => ({
+                        value: w.code,
+                        label: `Phường ${w.label}`,
+                      }))}
+                    />
+                  </Form.Item>
+                </div>
 
                 <SectionHeading index={4} title="Mức độ ưu tiên" />
                 <Form.Item
@@ -1176,12 +1229,13 @@ export const CustomerPortal: React.FC = () => {
                 {/* forceRender giữ các Form.Item luôn được mount để vẫn gửi giá trị mặc định khi đang thu gọn */}
                 <Collapse
                   ghost
-                  className="mb-5 -mx-4"
+                  size="small"
+                  className="cf-more -mx-2"
                   items={[
                     {
                       key: 'extra',
                       label: (
-                        <span className="text-[13.5px] font-semibold text-brand-700">
+                        <span className="text-[13px] font-semibold text-brand-700">
                           Thông tin thêm (không bắt buộc)
                         </span>
                       ),
@@ -1207,27 +1261,29 @@ export const CustomerPortal: React.FC = () => {
                   ]}
                 />
 
-                <div className="rounded-xl bg-canvas px-4 py-3 mb-3 text-[13px]" aria-live="polite">
-                  {selectedService ? (
-                    <>
-                      <div className="font-semibold text-ink">{selectedService.service_name}</div>
-                      {summaryDate ? <div className="text-ink-soft mt-0.5">{summaryDate}</div> : null}
-                    </>
-                  ) : (
-                    <span className="text-muted">Chọn một dịch vụ để xem tóm tắt lịch hẹn.</span>
-                  )}
+                {/* Chân form: tóm tắt + nút gửi, dính đáy màn hình trên máy tính khi form dài hơn màn hình */}
+                <div className="cf-submit-bar -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 pb-5 mt-2 bg-white rounded-b-2xl">
+                  <div className="text-[12.5px] mb-2 truncate" aria-live="polite">
+                    {selectedService ? (
+                      <>
+                        <span className="font-semibold text-ink">{selectedService.service_name}</span>
+                        {summaryDate ? <span className="text-muted">, {summaryDate}</span> : null}
+                      </>
+                    ) : (
+                      <span className="text-muted">Chọn một dịch vụ để xem tóm tắt lịch hẹn.</span>
+                    )}
+                  </div>
+                  <Button
+                    type="primary"
+                    htmlType="submit"
+                    size="large"
+                    block
+                    loading={submitting}
+                    icon={<CalendarOutlined />}
+                  >
+                    Gửi yêu cầu đặt lịch
+                  </Button>
                 </div>
-
-                <Button
-                  type="primary"
-                  htmlType="submit"
-                  size="large"
-                  block
-                  loading={submitting}
-                  icon={<CalendarOutlined />}
-                >
-                  Gửi yêu cầu đặt lịch
-                </Button>
               </Form>
             </div>
           </section>
