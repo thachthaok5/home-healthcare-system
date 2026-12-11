@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   Checkbox,
+  Collapse,
   DatePicker,
   Empty,
   Form,
@@ -22,9 +23,11 @@ import {
 } from 'antd';
 import {
   CalendarOutlined,
+  CheckCircleFilled,
   ClockCircleOutlined,
   EnvironmentOutlined,
   HeartOutlined,
+  InfoCircleOutlined,
   ReloadOutlined,
   SendOutlined,
   SwapOutlined,
@@ -74,20 +77,131 @@ function saveCustomerId(customerId: number | null): void {
   }
 }
 
-function formatVnDateTime(isoString?: string | null): string {
+const VN_TZ = 'Asia/Ho_Chi_Minh';
+const NEW_CARD_HIGHLIGHT_MS = 3_000;
+const MOBILE_QUERY = '(max-width: 768px)';
+
+/** Khung giờ nhanh: chỉ điền sẵn giờ bắt đầu/kết thúc, người dùng vẫn sửa được. */
+const QUICK_SLOTS: { label: string; start: number; end: number }[] = [
+  { label: 'Sáng 08:00–10:00', start: 8, end: 10 },
+  { label: 'Trưa 11:00–13:00', start: 11, end: 13 },
+  { label: 'Chiều 14:00–16:00', start: 14, end: 16 },
+  { label: 'Tối 17:00–19:00', start: 17, end: 19 },
+];
+
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(MOBILE_QUERY).matches
+      : false
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia(MOBILE_QUERY);
+    const onChange = () => setIsMobile(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+  return isMobile;
+}
+
+function formatPrice(value?: number | string | null): string | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(num)} ₫`;
+}
+
+function capitalizeWords(text: string): string {
+  return text.replace(/(^|\s)(\S)/g, (_m, sp: string, ch: string) => sp + ch.toUpperCase());
+}
+
+/** "Thứ Hai, 30/11/2026" theo giờ Việt Nam. */
+function formatVnWeekdayDate(isoString?: string | null): string {
   if (!isoString) return '—';
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
-  return new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    hour: '2-digit',
-    minute: '2-digit',
+  const parts = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: VN_TZ,
+    weekday: 'long',
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
-    hour12: false,
-  }).format(date);
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '';
+  return `${capitalizeWords(get('weekday'))}, ${get('day')}/${get('month')}/${get('year')}`;
 }
+
+/** Khoá ngày (YYYY-MM-DD) theo giờ Việt Nam, dùng để so sánh cùng ngày. */
+function vnDayKey(isoString?: string | null): string | null {
+  if (!isoString) return null;
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat('en-CA', { timeZone: VN_TZ }).format(date);
+}
+
+function requestCreatedMs(req: PortalServiceRequest): number {
+  const ms = req.created_at ? new Date(req.created_at).getTime() : NaN;
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+interface ServiceCardPickerProps {
+  services: PortalService[];
+  value?: number;
+  onChange?: (value: number) => void;
+}
+
+/** Chọn dịch vụ dạng thẻ; dùng làm control của Form.Item service_id. */
+const ServiceCardPicker: React.FC<ServiceCardPickerProps> = ({ services, value, onChange }) => {
+  if (services.length === 0) {
+    return <Text type="secondary">Chưa có dịch vụ nào khả dụng.</Text>;
+  }
+  return (
+    <div role="radiogroup" className="grid grid-cols-1 min-[769px]:grid-cols-2 gap-2.5">
+      {services.map((srv) => {
+        const selected = value === srv.service_id;
+        const price = formatPrice(srv.base_price);
+        return (
+          <button
+            key={srv.service_id}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            aria-label={`${srv.service_name}, khoảng ${srv.default_duration} phút${price ? `, ${price}` : ''}`}
+            onClick={() => onChange?.(srv.service_id)}
+            className="relative text-left rounded-xl bg-white px-3 py-2.5 transition-colors cursor-pointer min-w-0 hover:bg-brand-50"
+            style={{
+              border: selected ? '2px solid #1A73A0' : '1px solid #E2E8F0',
+              padding: selected ? '9px 11px' : '10px 12px',
+              background: selected ? '#F1F8FC' : undefined,
+            }}
+          >
+            {selected ? (
+              <CheckCircleFilled
+                className="absolute top-2 right-2"
+                style={{ color: '#1A73A0', fontSize: 16 }}
+              />
+            ) : null}
+            <div className="font-semibold text-[14px] text-ink leading-snug pr-5 break-words">
+              {srv.service_name}
+            </div>
+            {srv.description ? (
+              <div className="text-[12px] text-muted truncate mt-0.5" title={srv.description}>
+                {srv.description}
+              </div>
+            ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-x-2 mt-1.5 text-[12px]">
+              <span className="text-brand-700">Khoảng {srv.default_duration} phút</span>
+              {price ? <span className="font-semibold text-ink tabular-nums">{price}</span> : null}
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+};
 
 function formatVnTimeOnly(isoString?: string | null): string {
   if (!isoString) return '—';
@@ -154,6 +268,40 @@ export const CustomerPortal: React.FC = () => {
   const watchedStartTime = Form.useWatch('start_time', form);
   const watchedEndTime = Form.useWatch('end_time', form);
   const watchedAddress = Form.useWatch('address', form);
+  const watchedDate = Form.useWatch('preferred_date', form);
+  const watchedPriority = Form.useWatch('priority', form);
+  const isMobile = useIsMobile();
+
+  const isTodaySelected = Boolean(watchedDate && watchedDate.isSame(dayjs(), 'day'));
+
+  // Khi chọn hôm nay: khoá các giờ bắt đầu đã qua
+  const disabledStartTime = useCallback(() => {
+    if (!isTodaySelected) return {};
+    const now = dayjs();
+    return {
+      disabledHours: () => Array.from({ length: now.hour() }, (_, i) => i),
+      disabledMinutes: (selectedHour: number) =>
+        selectedHour === now.hour()
+          ? Array.from({ length: now.minute() + 1 }, (_, i) => i)
+          : [],
+    };
+  }, [isTodaySelected]);
+
+  const applyQuickSlot = (startHour: number, endHour: number) => {
+    const base = dayjs().second(0).millisecond(0);
+    form.setFieldsValue({
+      start_time: base.hour(startHour).minute(0),
+      end_time: base.hour(endHour).minute(0),
+    });
+    void form.validateFields(['start_time', 'end_time']).catch(() => undefined);
+  };
+
+  // Viền nổi bật cho thẻ vừa gửi: nhấp nháy nhẹ trong 3 giây rồi trở lại bình thường
+  useEffect(() => {
+    if (highlightedRequestId === null) return;
+    const timer = window.setTimeout(() => setHighlightedRequestId(null), NEW_CARD_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlightedRequestId]);
 
   const selectedService = useMemo(
     () => services.find((s) => s.service_id === watchedServiceId) || null,
@@ -216,7 +364,7 @@ export const CustomerPortal: React.FC = () => {
       const inferredWard = inferWardFromAddress(cust.address) || NHA_TRANG_WARDS[0].code;
       form.setFieldsValue({
         service_id: undefined,
-        preferred_date: dayjs(),
+        preferred_date: dayjs().add(1, 'day'),
         start_time: dayjs().hour(8).minute(0).second(0),
         end_time: dayjs().hour(10).minute(0).second(0),
         address: cust.address || '',
@@ -297,6 +445,18 @@ export const CustomerPortal: React.FC = () => {
     return map;
   }, [assignments]);
 
+  // Chưa hoàn thành trước, đã hoàn thành sau; trong mỗi nhóm mới nhất lên đầu
+  const { activeRequests, completedRequests } = useMemo(() => {
+    const newestFirst = (a: PortalServiceRequest, b: PortalServiceRequest) =>
+      requestCreatedMs(b) - requestCreatedMs(a) || b.request_id - a.request_id;
+    const isCompleted = (r: PortalServiceRequest) =>
+      (r.status || '').trim().toLowerCase() === 'completed';
+    return {
+      activeRequests: requests.filter((r) => !isCompleted(r)).sort(newestFirst),
+      completedRequests: requests.filter(isCompleted).sort(newestFirst),
+    };
+  }, [requests]);
+
   const handleEnterPortal = () => {
     if (!pendingCustomerId) {
       message.warning('Vui lòng chọn một tài khoản khách hàng mẫu.');
@@ -339,7 +499,7 @@ export const CustomerPortal: React.FC = () => {
       });
 
       const durText = created.predicted_duration
-        ? ` — AI dự báo thời lượng: ${created.predicted_duration} phút`
+        ? ` — thời lượng dự kiến khoảng ${created.predicted_duration} phút`
         : '';
       message.success(`Đã gửi yêu cầu REQ-${created.request_id}${durText}`);
 
@@ -405,7 +565,7 @@ export const CustomerPortal: React.FC = () => {
               <Text type="secondary">Đang tải danh sách khách hàng mẫu...</Text>
             </div>
           ) : (
-            <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+            <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
               <div>
                 <Text strong style={{ display: 'block', marginBottom: 6 }}>
                   Chọn tài khoản khách hàng demo
@@ -458,9 +618,180 @@ export const CustomerPortal: React.FC = () => {
     );
   }
 
+  const renderRequestCard = (req: PortalServiceRequest) => {
+    const asg = assignmentByRequestId.get(req.request_id);
+    const mapped = mapRequestStatusToStep(req.status, asg);
+    const prio = getPriorityMeta(req.priority);
+    const isHighlighted = highlightedRequestId === req.request_id;
+    const isCompleted = mapped.stepIndex === 3;
+
+    const statusTagColor =
+      mapped.tone === 'brand' ? 'processing' : mapped.tone === 'warning' ? 'warning' : 'default';
+
+    const sameDayAppointment =
+      asg && vnDayKey(asg.scheduled_start) === vnDayKey(req.preferred_start);
+
+    const borderClass = prio.isUrgent ? 'border-line border-l-4 border-l-urgent' : 'border-line';
+
+    return (
+      <div
+        key={req.request_id}
+        ref={(el) => {
+          requestCardRefs.current[req.request_id] = el;
+        }}
+        className={`bg-white rounded-2xl border p-4 sm:p-5 transition-colors min-w-0 ${borderClass}`}
+        style={{
+          borderTopColor: isHighlighted ? '#1A73A0' : undefined,
+          borderRightColor: isHighlighted ? '#1A73A0' : undefined,
+          borderBottomColor: isHighlighted ? '#1A73A0' : undefined,
+          borderLeftColor: isHighlighted && !prio.isUrgent ? '#1A73A0' : undefined,
+          animation: isHighlighted ? 'portal-new-card-pulse 1s ease-in-out 3' : undefined,
+        }}
+      >
+        {/* Card Header */}
+        <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono-num font-bold text-[14px] text-brand-800">
+                REQ-{req.request_id}
+              </span>
+              {prio.isUrgent ? (
+                <Tag color="error" style={{ marginInlineEnd: 0 }}>
+                  Khẩn cấp
+                </Tag>
+              ) : prio.isLow ? (
+                <Tag color="default" style={{ marginInlineEnd: 0 }}>
+                  Thấp
+                </Tag>
+              ) : (
+                <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                  Bình thường
+                </Tag>
+              )}
+              {req.has_special_equip ? (
+                <Tag color="purple" style={{ marginInlineEnd: 0 }}>
+                  Thiết bị đặc biệt
+                </Tag>
+              ) : null}
+            </div>
+            <div className="font-display font-semibold text-[16px] text-ink mt-1 break-words">
+              {req.service_name || `Dịch vụ #${req.service_id}`}
+            </div>
+          </div>
+
+          <Tooltip title={mapped.inferredInProgress ? 'Theo giờ hẹn của nhân viên' : undefined}>
+            {isCompleted ? (
+              <Tag
+                variant="filled"
+                style={{
+                  marginInlineEnd: 0,
+                  fontSize: 12,
+                  background: '#E7F6EE',
+                  color: '#0F7A4A',
+                  fontWeight: 600,
+                }}
+              >
+                {mapped.label}
+              </Tag>
+            ) : (
+              <Tag color={statusTagColor} style={{ marginInlineEnd: 0, fontSize: 12 }}>
+                {mapped.label}
+              </Tag>
+            )}
+          </Tooltip>
+        </div>
+
+        {/* Metadata */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[13px] text-ink-soft mb-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <CalendarOutlined className="text-brand-600 shrink-0" />
+            <span className="tabular-nums">
+              {formatVnWeekdayDate(req.preferred_start)} · {formatVnTimeOnly(req.preferred_start)} –{' '}
+              {formatVnTimeOnly(req.preferred_end)}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <ClockCircleOutlined className="text-lav-700 shrink-0" />
+            <span>
+              Thời lượng dự kiến:{' '}
+              <strong className="tabular-nums">
+                {req.predicted_duration ? `khoảng ${req.predicted_duration} phút` : 'Đang tính'}
+              </strong>
+            </span>
+            <Tooltip title="Ước tính bởi hệ thống dựa trên dữ liệu mô phỏng">
+              <InfoCircleOutlined
+                className="text-muted cursor-help"
+                aria-label="Ước tính bởi hệ thống dựa trên dữ liệu mô phỏng"
+              />
+            </Tooltip>
+          </div>
+          <div className="flex items-start gap-2 sm:col-span-2 min-w-0">
+            <EnvironmentOutlined className="text-brand-600 shrink-0 mt-0.5" />
+            <span className="break-words min-w-0">
+              {req.address}
+              {req.district_code ? ` · Phường ${getWardLabel(req.district_code)}` : ''}
+            </span>
+          </div>
+        </div>
+
+        {/* Assigned Staff Info */}
+        {asg ? (
+          <div className="mb-4 px-3 py-2.5 rounded-xl bg-brand-50 border border-brand-200 flex flex-wrap items-center justify-between gap-2 text-[13px]">
+            <div>
+              <span className="text-muted">Nhân viên phụ trách: </span>
+              <strong className="text-brand-800">
+                {asg.employee_name || `Nhân viên #${asg.employee_id}`}
+              </strong>
+            </div>
+            <div className="text-brand-700 font-medium tabular-nums">
+              Giờ hẹn:{' '}
+              {sameDayAppointment ? '' : `${formatVnWeekdayDate(asg.scheduled_start)} · `}
+              {formatVnTimeOnly(asg.scheduled_start)} – {formatVnTimeOnly(asg.scheduled_end)}
+            </div>
+          </div>
+        ) : null}
+
+        {/* 4-Step Progress Bar */}
+        <Steps
+          size="small"
+          orientation={isMobile ? 'vertical' : 'horizontal'}
+          current={mapped.stepIndex}
+          items={[
+            { title: 'Chờ xử lý' },
+            {
+              title:
+                req.status === 'scheduled' || req.status === 'proposed'
+                  ? 'Đã lên lịch'
+                  : 'Đã phân công',
+            },
+            {
+              title: mapped.inferredInProgress ? (
+                <Tooltip title="Theo giờ hẹn của nhân viên">
+                  <span>Đang thực hiện</span>
+                </Tooltip>
+              ) : (
+                'Đang thực hiện'
+              ),
+            },
+            { title: 'Hoàn thành' },
+          ]}
+        />
+      </div>
+    );
+  };
+
   // Screen 2: Customer Portal (Form + My Requests)
   return (
-    <div className="min-h-screen bg-canvas text-ink">
+    <div className="min-h-screen bg-canvas text-ink overflow-x-hidden">
+      <style>{`
+        @keyframes portal-new-card-pulse {
+          0%, 100% { box-shadow: 0 0 0 0 rgb(26 115 160 / 0); }
+          50% { box-shadow: 0 0 0 5px rgb(26 115 160 / 0.22); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          [style*="portal-new-card-pulse"] { animation: none !important; }
+        }
+      `}</style>
       {/* Minimal Header */}
       <header className="bg-white border-b border-line sticky top-0 z-20">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
@@ -484,8 +815,13 @@ export const CustomerPortal: React.FC = () => {
               <span className="font-semibold text-brand-800">{activeCustomer.full_name}</span>
               <span className="text-muted text-[12px]">({activeCustomer.phone})</span>
             </div>
-            <Button icon={<SwapOutlined />} onClick={handleSwitchAccount}>
-              Đổi tài khoản
+            <Button
+              icon={<SwapOutlined />}
+              onClick={handleSwitchAccount}
+              aria-label="Đổi tài khoản"
+              title={isMobile ? `Đổi tài khoản (${activeCustomer.full_name})` : undefined}
+            >
+              {isMobile ? null : 'Đổi tài khoản'}
             </Button>
           </div>
         </div>
@@ -527,41 +863,14 @@ export const CustomerPortal: React.FC = () => {
               form={form}
               layout="vertical"
               onFinish={handleSubmitRequest}
-              requiredMark="optional"
+              requiredMark={false}
             >
               <Form.Item
                 name="service_id"
                 label="Dịch vụ chăm sóc"
                 rules={[{ required: true, message: 'Vui lòng chọn dịch vụ cần chăm sóc.' }]}
               >
-                <Select
-                  placeholder="Chọn dịch vụ..."
-                  optionFilterProp="label"
-                  showSearch
-                  options={services.map((s) => ({
-                    value: s.service_id,
-                    label: `${s.service_name} (${s.default_duration} phút)`,
-                  }))}
-                  optionRender={(option) => {
-                    const srv = services.find((s) => s.service_id === option.value);
-                    if (!srv) return option.label;
-                    return (
-                      <div className="py-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-ink">{srv.service_name}</span>
-                          <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                            {srv.default_duration} phút
-                          </Tag>
-                        </div>
-                        {srv.description ? (
-                          <div className="text-xs text-muted whitespace-normal mt-0.5">
-                            {srv.description}
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  }}
-                />
+                <ServiceCardPicker services={services} />
               </Form.Item>
 
               <Form.Item
@@ -589,6 +898,7 @@ export const CustomerPortal: React.FC = () => {
                     minuteStep={15}
                     needConfirm={false}
                     placeholder="Từ"
+                    disabledTime={disabledStartTime}
                   />
                 </Form.Item>
 
@@ -622,6 +932,30 @@ export const CustomerPortal: React.FC = () => {
                     placeholder="Đến"
                   />
                 </Form.Item>
+              </div>
+
+              <div className="flex flex-wrap gap-2 -mt-2 mb-5" aria-label="Chọn nhanh khung giờ">
+                {QUICK_SLOTS.map((slot) => {
+                  const passed = isTodaySelected && dayjs().hour() >= slot.start;
+                  const active =
+                    watchedStartTime?.hour() === slot.start &&
+                    watchedStartTime?.minute() === 0 &&
+                    watchedEndTime?.hour() === slot.end &&
+                    watchedEndTime?.minute() === 0;
+                  return (
+                    <Button
+                      key={slot.label}
+                      size="small"
+                      color={active ? 'primary' : 'default'}
+                      variant="outlined"
+                      aria-pressed={active}
+                      disabled={passed}
+                      onClick={() => applyQuickSlot(slot.start, slot.end)}
+                    >
+                      {slot.label}
+                    </Button>
+                  );
+                })}
               </div>
 
               {durationWarning ? (
@@ -668,31 +1002,65 @@ export const CustomerPortal: React.FC = () => {
                 name="priority"
                 label="Mức độ ưu tiên"
                 rules={[{ required: true, message: 'Vui lòng chọn mức độ ưu tiên.' }]}
+                extra={
+                  <span className="text-[12px] text-muted">
+                    Chọn Khẩn cấp khi cần nhân viên đến sớm nhất có thể.
+                  </span>
+                }
               >
                 <Radio.Group optionType="button" buttonStyle="solid">
-                  <Radio.Button value={1}>
-                    <span className="text-urgent font-semibold">Khẩn cấp</span>
+                  <Radio.Button
+                    value={1}
+                    style={
+                      watchedPriority === 1
+                        ? { background: 'var(--color-urgent)', borderColor: 'var(--color-urgent)' }
+                        : undefined
+                    }
+                  >
+                    <span
+                      className={`font-semibold ${watchedPriority === 1 ? 'text-white' : 'text-urgent'}`}
+                    >
+                      Khẩn cấp
+                    </span>
                   </Radio.Button>
                   <Radio.Button value={2}>Bình thường</Radio.Button>
                   <Radio.Button value={3}>Thấp</Radio.Button>
                 </Radio.Group>
               </Form.Item>
 
-              <Form.Item
-                name="complexity_level"
-                label="Mức độ phức tạp"
-                extra="1: Cơ bản · 2: Trung bình (theo dõi nhiều chỉ số) · 3: Phức tạp (thủ thuật chuyên sâu)"
-              >
-                <Radio.Group>
-                  <Radio value={1}>Mức 1 (Cơ bản)</Radio>
-                  <Radio value={2}>Mức 2 (Trung bình)</Radio>
-                  <Radio value={3}>Mức 3 (Phức tạp)</Radio>
-                </Radio.Group>
-              </Form.Item>
+              {/* forceRender giữ các Form.Item luôn được mount để vẫn gửi giá trị mặc định khi đang thu gọn */}
+              <Collapse
+                className="mb-5"
+                size="small"
+                items={[
+                  {
+                    key: 'extra',
+                    label: 'Thông tin thêm (không bắt buộc)',
+                    forceRender: true,
+                    children: (
+                      <>
+                        <Form.Item name="complexity_level" label="Tình trạng người bệnh">
+                          <Radio.Group>
+                            <Space orientation="vertical" size={4}>
+                              <Radio value={1}>Đơn giản</Radio>
+                              <Radio value={2}>Cần theo dõi nhiều chỉ số</Radio>
+                              <Radio value={3}>Phức tạp / sau phẫu thuật</Radio>
+                            </Space>
+                          </Radio.Group>
+                        </Form.Item>
 
-              <Form.Item name="has_special_equip" valuePropName="checked">
-                <Checkbox>Cần mang theo thiết bị y tế đặc biệt</Checkbox>
-              </Form.Item>
+                        <Form.Item
+                          name="has_special_equip"
+                          valuePropName="checked"
+                          style={{ marginBottom: 0 }}
+                        >
+                          <Checkbox>Cần mang theo thiết bị y tế đặc biệt</Checkbox>
+                        </Form.Item>
+                      </>
+                    ),
+                  },
+                ]}
+              />
 
               <Button
                 type="primary"
@@ -754,149 +1122,28 @@ export const CustomerPortal: React.FC = () => {
             </Card>
           ) : requests.length === 0 ? (
             <Card className="border border-line">
-              <Empty description="Chưa có yêu cầu dịch vụ nào. Hãy tạo yêu cầu ở biểu mẫu bên cạnh." />
+              <Empty
+                description={
+                  isMobile
+                    ? 'Bạn chưa có yêu cầu nào. Điền thông tin ở phía trên để đặt lịch chăm sóc.'
+                    : 'Bạn chưa có yêu cầu nào. Điền thông tin bên trái để đặt lịch chăm sóc.'
+                }
+              />
             </Card>
           ) : (
             <div className="space-y-4">
-              {requests.map((req) => {
-                const asg = assignmentByRequestId.get(req.request_id);
-                const mapped = mapRequestStatusToStep(req.status, asg);
-                const prio = getPriorityMeta(req.priority);
-                const isHighlighted = highlightedRequestId === req.request_id;
-
-                const statusTagColor =
-                  mapped.tone === 'ok'
-                    ? 'success'
-                    : mapped.tone === 'brand'
-                    ? 'processing'
-                    : mapped.tone === 'warning'
-                    ? 'warning'
-                    : 'default';
-
-                return (
-                  <div
-                    key={req.request_id}
-                    ref={(el) => {
-                      requestCardRefs.current[req.request_id] = el;
-                    }}
-                    className={`bg-white rounded-2xl border p-4 sm:p-5 transition-all ${
-                      prio.isUrgent
-                        ? 'border-line border-l-4 border-l-urgent'
-                        : isHighlighted
-                        ? 'border-brand-600 ring-2 ring-brand-200'
-                        : 'border-line'
-                    }`}
-                  >
-                    {/* Card Header */}
-                    <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono-num font-bold text-[14px] text-brand-800">
-                            REQ-{req.request_id}
-                          </span>
-                          {prio.isUrgent ? (
-                            <Tag color="error" style={{ marginInlineEnd: 0 }}>
-                              Khẩn cấp
-                            </Tag>
-                          ) : prio.isLow ? (
-                            <Tag color="default" style={{ marginInlineEnd: 0 }}>
-                              Thấp
-                            </Tag>
-                          ) : (
-                            <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                              Bình thường
-                            </Tag>
-                          )}
-                          {req.has_special_equip ? (
-                            <Tag color="purple" style={{ marginInlineEnd: 0 }}>
-                              Thiết bị đặc biệt
-                            </Tag>
-                          ) : null}
-                        </div>
-                        <div className="font-display font-semibold text-[16px] text-ink mt-1">
-                          {req.service_name || `Dịch vụ #${req.service_id}`}
-                        </div>
-                      </div>
-
-                      <Tooltip
-                        title={mapped.inferredInProgress ? 'Suy ra theo giờ hẹn' : undefined}
-                      >
-                        <Tag color={statusTagColor} style={{ marginInlineEnd: 0, fontSize: 12 }}>
-                          {mapped.label}
-                        </Tag>
-                      </Tooltip>
-                    </div>
-
-                    {/* Metadata */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[13px] text-ink-soft mb-4">
-                      <div className="flex items-center gap-2">
-                        <CalendarOutlined className="text-brand-600 shrink-0" />
-                        <span className="tabular-nums">
-                          {formatVnDateTime(req.preferred_start)} –{' '}
-                          {formatVnTimeOnly(req.preferred_end)}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <ClockCircleOutlined className="text-lav-700 shrink-0" />
-                        <span>
-                          Dự báo AI:{' '}
-                          <strong className="tabular-nums">
-                            {req.predicted_duration ? `${req.predicted_duration} phút` : 'Đang tính'}
-                          </strong>
-                        </span>
-                      </div>
-                      <div className="flex items-start gap-2 sm:col-span-2">
-                        <EnvironmentOutlined className="text-brand-600 shrink-0 mt-0.5" />
-                        <span>
-                          {req.address}
-                          {req.district_code ? ` · Phường ${getWardLabel(req.district_code)}` : ''}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Assigned Staff Info */}
-                    {asg ? (
-                      <div className="mb-4 px-3 py-2.5 rounded-xl bg-brand-50 border border-brand-200 flex flex-wrap items-center justify-between gap-2 text-[13px]">
-                        <div>
-                          <span className="text-muted">Nhân viên phụ trách: </span>
-                          <strong className="text-brand-800">
-                            {asg.employee_name || `Nhân viên #${asg.employee_id}`}
-                          </strong>
-                        </div>
-                        <div className="text-brand-700 font-medium tabular-nums">
-                          Giờ hẹn: {formatVnDateTime(asg.scheduled_start)} –{' '}
-                          {formatVnTimeOnly(asg.scheduled_end)}
-                        </div>
-                      </div>
-                    ) : null}
-
-                    {/* 4-Step Progress Bar */}
-                    <Steps
-                      size="small"
-                      current={mapped.stepIndex}
-                      items={[
-                        { title: 'Chờ xử lý' },
-                        {
-                          title:
-                            req.status === 'scheduled' || req.status === 'proposed'
-                              ? 'Đã lên lịch'
-                              : 'Đã phân công',
-                        },
-                        {
-                          title: mapped.inferredInProgress ? (
-                            <Tooltip title="Suy ra theo giờ hẹn">
-                              <span>Đang thực hiện</span>
-                            </Tooltip>
-                          ) : (
-                            'Đang thực hiện'
-                          ),
-                        },
-                        { title: 'Hoàn thành' },
-                      ]}
-                    />
+              {activeRequests.map(renderRequestCard)}
+              {completedRequests.length > 0 ? (
+                <>
+                  <div className="flex items-center gap-3 pt-2" role="separator">
+                    <span className="text-[12px] font-semibold uppercase tracking-wide text-muted whitespace-nowrap">
+                      Đã hoàn thành ({completedRequests.length})
+                    </span>
+                    <div className="flex-1 h-px bg-line" />
                   </div>
-                );
-              })}
+                  {completedRequests.map(renderRequestCard)}
+                </>
+              ) : null}
             </div>
           )}
         </section>

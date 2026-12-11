@@ -30,7 +30,7 @@ export function mapRequestStatusToStep(
   if (normalized === 'completed') {
     return {
       stepIndex: 3,
-      label: 'Hoàn thành (Completed)',
+      label: 'Hoàn thành',
       inferredInProgress: false,
       tone: 'ok',
     };
@@ -39,7 +39,7 @@ export function mapRequestStatusToStep(
   if (normalized === 'in_progress') {
     return {
       stepIndex: 2,
-      label: 'Đang thực hiện (In Progress)',
+      label: 'Đang thực hiện',
       inferredInProgress: false,
       tone: 'brand',
     };
@@ -53,7 +53,7 @@ export function mapRequestStatusToStep(
       if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && nowMs >= startMs && nowMs <= endMs) {
         return {
           stepIndex: 2,
-          label: 'Đang thực hiện (In Progress)',
+          label: 'Đang thực hiện',
           inferredInProgress: true,
           tone: 'brand',
         };
@@ -61,7 +61,7 @@ export function mapRequestStatusToStep(
     }
     return {
       stepIndex: 1,
-      label: 'Đã phân công (Assigned)',
+      label: 'Đã phân công',
       inferredInProgress: false,
       tone: 'brand',
     };
@@ -70,7 +70,7 @@ export function mapRequestStatusToStep(
   if (normalized === 'scheduled' || normalized === 'proposed') {
     return {
       stepIndex: 1,
-      label: 'Đã lên lịch (Scheduled)',
+      label: 'Đã lên lịch',
       inferredInProgress: false,
       tone: 'brand',
     };
@@ -79,7 +79,7 @@ export function mapRequestStatusToStep(
   if (normalized === 'pending') {
     return {
       stepIndex: 0,
-      label: 'Chờ xử lý (Pending)',
+      label: 'Chờ xử lý',
       inferredInProgress: false,
       tone: 'warning',
     };
