@@ -240,7 +240,7 @@ const ServiceCardPicker: React.FC<ServiceCardPickerProps> = ({ services, value, 
     <div
       role="radiogroup"
       aria-label="Dịch vụ chăm sóc"
-      className="grid grid-cols-1 min-[769px]:grid-cols-2 gap-1.5"
+      className="grid grid-cols-1 min-[641px]:grid-cols-2 min-[900px]:grid-cols-3 gap-1.5"
     >
       {services.map((srv) => {
         const selected = value === srv.service_id;
@@ -951,7 +951,7 @@ export const CustomerPortal: React.FC = () => {
       <style>{PORTAL_CSS}</style>
 
       <header className="bg-white/90 backdrop-blur border-b border-line sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+        <div className="max-w-[880px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <Wordmark />
           <div className="flex items-center gap-2 min-w-0">
             <Avatar name={activeCustomer.full_name} size={30} />
@@ -970,7 +970,7 @@ export const CustomerPortal: React.FC = () => {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-7 pb-12">
+      <main className="max-w-[880px] mx-auto px-4 sm:px-6 pt-7 pb-12">
         <div className="mb-6">
           <h1 className="font-display font-semibold text-[24px] sm:text-[28px] leading-tight text-ink m-0">
             Xin chào, {activeCustomer.full_name}
@@ -980,9 +980,9 @@ export const CustomerPortal: React.FC = () => {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: booking sheet */}
-          <section className="lg:col-span-5 bg-white rounded-2xl border border-line" aria-labelledby="cf-book">
+        <div className="flex flex-col gap-6">
+          {/* Trên: đặt lịch mới */}
+          <section className="bg-white rounded-2xl border border-line" aria-labelledby="cf-book">
             <div className="px-5 sm:px-6 pt-4 pb-3 border-b border-line">
               <h2 id="cf-book" className="font-display font-semibold text-[17px] text-ink m-0">
                 Đặt lịch mới
@@ -1034,6 +1034,7 @@ export const CustomerPortal: React.FC = () => {
                 </Form.Item>
 
                 <SectionHeading index={2} title="Chọn thời gian" />
+                <div className="grid grid-cols-1 min-[769px]:grid-cols-[220px_1fr] gap-x-2 items-start">
                 <Form.Item
                   name="preferred_date"
                   rules={[{ required: true, message: 'Vui lòng chọn ngày mong muốn.' }]}
@@ -1053,7 +1054,7 @@ export const CustomerPortal: React.FC = () => {
                 <div
                   role="radiogroup"
                   aria-label="Khung giờ"
-                  className="grid grid-cols-4 gap-1.5 mb-1.5"
+                  className="grid grid-cols-4 gap-1.5 mb-1.5 min-[769px]:mb-2"
                 >
                   {QUICK_SLOTS.map((slot) => {
                     const passed = isTodaySelected && dayjs().hour() >= slot.start;
@@ -1072,17 +1073,22 @@ export const CustomerPortal: React.FC = () => {
                         aria-label={slot.label}
                         disabled={passed}
                         onClick={() => applyQuickSlot(slot.start, slot.end)}
-                        className={`cf-option cf-chip rounded-lg py-1.5 px-1 text-center min-w-0 ${
-                          active ? 'is-selected' : ''
-                        }`}
+                        className={`cf-option cf-chip rounded-lg px-1 text-center min-w-0 ${
+                          isMobile ? 'py-1.5' : 'h-8 flex items-center justify-center gap-1.5'
+                        } ${active ? 'is-selected' : ''}`}
                       >
-                        <span className="block text-[13px] font-semibold text-ink leading-tight">{name}</span>
-                        <span className="block text-[11.5px] text-muted tabular-nums leading-tight mt-0.5 whitespace-nowrap">
+                        <span className={`${isMobile ? 'block' : ''} text-[13px] font-semibold text-ink leading-tight`}>
+                          {name}
+                        </span>
+                        <span
+                          className={`${isMobile ? 'block mt-0.5' : ''} text-[11.5px] text-muted tabular-nums leading-tight whitespace-nowrap`}
+                        >
                           {isMobile ? `${slot.start}–${slot.end}h` : range}
                         </span>
                       </button>
                     );
                   })}
+                </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 mb-3 min-h-[22px]">
@@ -1262,8 +1268,8 @@ export const CustomerPortal: React.FC = () => {
                 />
 
                 {/* Chân form: tóm tắt + nút gửi, dính đáy màn hình trên máy tính khi form dài hơn màn hình */}
-                <div className="cf-submit-bar -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 pb-5 mt-2 bg-white rounded-b-2xl">
-                  <div className="text-[12.5px] mb-2 truncate" aria-live="polite">
+                <div className="cf-submit-bar -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 pb-5 mt-2 bg-white rounded-b-2xl flex flex-col min-[769px]:flex-row min-[769px]:items-center gap-2 min-[769px]:gap-4">
+                  <div className="text-[12.5px] truncate min-w-0 flex-1" aria-live="polite">
                     {selectedService ? (
                       <>
                         <span className="font-semibold text-ink">{selectedService.service_name}</span>
@@ -1277,7 +1283,8 @@ export const CustomerPortal: React.FC = () => {
                     type="primary"
                     htmlType="submit"
                     size="large"
-                    block
+                    block={isMobile}
+                    className="shrink-0"
                     loading={submitting}
                     icon={<CalendarOutlined />}
                   >
@@ -1288,8 +1295,8 @@ export const CustomerPortal: React.FC = () => {
             </div>
           </section>
 
-          {/* Right: appointments */}
-          <section className="lg:col-span-7 min-w-0" aria-labelledby="cf-list">
+          {/* Dưới: lịch đã đặt */}
+          <section className="min-w-0" aria-labelledby="cf-list">
             <div className="bg-white rounded-2xl border border-line overflow-hidden">
               <div className="flex items-center justify-between gap-3 px-4 sm:px-5 pt-5 pb-4 border-b border-line">
                 <div className="min-w-0">
@@ -1336,9 +1343,7 @@ export const CustomerPortal: React.FC = () => {
                     <CalendarOutlined style={{ fontSize: 20 }} />
                   </span>
                   <p className="text-[14px] text-ink-soft m-0 max-w-[340px]">
-                    {isMobile
-                      ? 'Bạn chưa có yêu cầu nào. Điền thông tin ở phía trên để đặt lịch chăm sóc.'
-                      : 'Bạn chưa có yêu cầu nào. Điền thông tin bên trái để đặt lịch chăm sóc.'}
+                    Bạn chưa có yêu cầu nào. Điền thông tin ở phía trên để đặt lịch chăm sóc.
                   </p>
                 </div>
               ) : (
