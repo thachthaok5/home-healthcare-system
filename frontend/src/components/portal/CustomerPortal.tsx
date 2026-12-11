@@ -240,7 +240,7 @@ const ServiceCardPicker: React.FC<ServiceCardPickerProps> = ({ services, value, 
     <div
       role="radiogroup"
       aria-label="Dịch vụ chăm sóc"
-      className="grid grid-cols-1 min-[641px]:grid-cols-2 min-[900px]:grid-cols-3 gap-1.5"
+      className="grid grid-cols-1 min-[641px]:grid-cols-2 min-[1200px]:grid-cols-3 gap-1.5"
     >
       {services.map((srv) => {
         const selected = value === srv.service_id;
@@ -266,7 +266,7 @@ const ServiceCardPicker: React.FC<ServiceCardPickerProps> = ({ services, value, 
               {selected ? <CheckOutlined style={{ fontSize: 8, color: '#fff' }} /> : null}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block font-semibold text-[13.5px] text-ink leading-5 truncate">
+              <span className="block font-semibold text-[13.5px] text-ink leading-5 line-clamp-2">
                 {srv.service_name}
               </span>
               <span className="flex items-center justify-between gap-2 text-[12px] leading-4 mt-0.5">
@@ -422,6 +422,17 @@ const PORTAL_CSS = `
   .cf-customer:hover { background: var(--color-brand-50); }
   .cf-customer:focus-visible { outline: 2px solid #1A73A0; outline-offset: -2px; }
 
+  .cf-wrap { max-width: 1280px; margin-inline: auto; padding-inline: 16px; }
+  @media (min-width: 769px) { .cf-wrap { padding-inline: max(24px, 4vw); } }
+  @media (min-width: 1600px) { .cf-wrap { max-width: min(92vw, 1600px); } }
+  .cf-rows { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .cf-rows > * + * { border-top: 1px solid var(--color-line); }
+  @media (min-width: 1200px) {
+    .cf-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cf-rows > * + * { border-top: 0; }
+    .cf-rows > :nth-child(n + 3) { border-top: 1px solid var(--color-line); }
+    .cf-rows > :nth-child(odd):not(:last-child) { border-right: 1px solid var(--color-line); }
+  }
   .cf-form .ant-form-item { margin-bottom: 12px; }
   .cf-form .ant-form-item-label { padding-bottom: 2px !important; }
   .cf-form .ant-form-item-extra { min-height: 0; margin-top: 2px; }
@@ -951,7 +962,7 @@ export const CustomerPortal: React.FC = () => {
       <style>{PORTAL_CSS}</style>
 
       <header className="bg-white/90 backdrop-blur border-b border-line sticky top-0 z-20">
-        <div className="max-w-[880px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+        <div className="cf-wrap h-14 flex items-center justify-between gap-3">
           <Wordmark />
           <div className="flex items-center gap-2 min-w-0">
             <Avatar name={activeCustomer.full_name} size={30} />
@@ -970,7 +981,7 @@ export const CustomerPortal: React.FC = () => {
         </div>
       </header>
 
-      <main className="max-w-[880px] mx-auto px-4 sm:px-6 pt-7 pb-12">
+      <main className="cf-wrap pt-7 pb-12">
         <div className="mb-6">
           <h1 className="font-display font-semibold text-[24px] sm:text-[28px] leading-tight text-ink m-0">
             Xin chào, {activeCustomer.full_name}
@@ -1034,7 +1045,7 @@ export const CustomerPortal: React.FC = () => {
                 </Form.Item>
 
                 <SectionHeading index={2} title="Chọn thời gian" />
-                <div className="grid grid-cols-1 min-[769px]:grid-cols-[220px_1fr] gap-x-2 items-start">
+                <div className="grid grid-cols-1 min-[769px]:grid-cols-[230px_1fr_auto] gap-x-3 items-start">
                 <Form.Item
                   name="preferred_date"
                   rules={[{ required: true, message: 'Vui lòng chọn ngày mong muốn.' }]}
@@ -1054,7 +1065,7 @@ export const CustomerPortal: React.FC = () => {
                 <div
                   role="radiogroup"
                   aria-label="Khung giờ"
-                  className="grid grid-cols-4 gap-1.5 mb-1.5 min-[769px]:mb-2"
+                  className="grid grid-cols-4 gap-1.5 mb-1.5 min-[769px]:mb-4"
                 >
                   {QUICK_SLOTS.map((slot) => {
                     const passed = isTodaySelected && dayjs().hour() >= slot.start;
@@ -1089,9 +1100,21 @@ export const CustomerPortal: React.FC = () => {
                     );
                   })}
                 </div>
+                <button
+                  type="button"
+                  className="cf-link text-[12.5px] font-semibold hidden min-[769px]:block h-8 whitespace-nowrap"
+                  aria-expanded={showCustomTime}
+                  onClick={() => setShowCustomTime((v) => !v)}
+                >
+                  {showCustomTime ? 'Ẩn giờ khác' : 'Giờ khác'}
+                </button>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 mb-3 min-h-[22px]">
+                <div
+                  className={`flex items-center justify-between gap-2 mb-3 min-h-[22px] ${
+                    watchedStartTime && watchedEndTime && !activeSlot ? '' : 'min-[769px]:hidden'
+                  }`}
+                >
                   <span className="text-[12.5px] text-muted tabular-nums">
                     {watchedStartTime && watchedEndTime && !activeSlot
                       ? `Giờ khác: ${watchedStartTime.format('HH:mm')} – ${watchedEndTime.format('HH:mm')}`
@@ -1099,7 +1122,7 @@ export const CustomerPortal: React.FC = () => {
                   </span>
                   <button
                     type="button"
-                    className="cf-link text-[12.5px] font-semibold"
+                    className="cf-link text-[12.5px] font-semibold min-[769px]:hidden"
                     aria-expanded={showCustomTime}
                     onClick={() => setShowCustomTime((v) => !v)}
                   >
@@ -1158,6 +1181,8 @@ export const CustomerPortal: React.FC = () => {
                   <Alert type="warning" showIcon message={durationWarning} className="!mb-3" />
                 ) : null}
 
+                <div className="grid grid-cols-1 min-[1200px]:grid-cols-[minmax(0,1fr)_400px] gap-x-8">
+                <div className="min-w-0">
                 <SectionHeading index={3} title="Địa chỉ chăm sóc" />
                 <div className="grid grid-cols-1 min-[769px]:grid-cols-[3fr_2fr] gap-x-3">
                   <Form.Item
@@ -1192,6 +1217,8 @@ export const CustomerPortal: React.FC = () => {
                   </Form.Item>
                 </div>
 
+                </div>
+                <div className="min-w-0">
                 <SectionHeading index={4} title="Mức độ ưu tiên" />
                 <Form.Item
                   name="priority"
@@ -1231,6 +1258,9 @@ export const CustomerPortal: React.FC = () => {
                     </Radio.Button>
                   </Radio.Group>
                 </Form.Item>
+
+                </div>
+                </div>
 
                 {/* forceRender giữ các Form.Item luôn được mount để vẫn gửi giá trị mặc định khi đang thu gọn */}
                 <Collapse
@@ -1349,7 +1379,7 @@ export const CustomerPortal: React.FC = () => {
               ) : (
                 <>
                   {activeRequests.length > 0 ? (
-                    <div className="divide-y divide-line">{activeRequests.map(renderRequestRow)}</div>
+                    <div className="cf-rows">{activeRequests.map(renderRequestRow)}</div>
                   ) : (
                     <p className="text-[13px] text-muted px-5 py-5 m-0">
                       Không có yêu cầu nào đang xử lý.
@@ -1362,7 +1392,7 @@ export const CustomerPortal: React.FC = () => {
                           Đã hoàn thành ({completedRequests.length})
                         </h3>
                       </div>
-                      <div className="divide-y divide-line">{completedRequests.map(renderRequestRow)}</div>
+                      <div className="cf-rows">{completedRequests.map(renderRequestRow)}</div>
                     </>
                   ) : null}
                 </>
