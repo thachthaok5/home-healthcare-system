@@ -4,34 +4,26 @@ import {
   Alert,
   App as AntdApp,
   Button,
-  Card,
   Checkbox,
   Collapse,
   DatePicker,
-  Empty,
   Form,
   Input,
   Radio,
   Select,
   Space,
   Spin,
-  Steps,
-  Tag,
   TimePicker,
   Tooltip,
-  Typography,
 } from 'antd';
 import {
   CalendarOutlined,
-  CheckCircleFilled,
-  ClockCircleOutlined,
+  CheckOutlined,
   EnvironmentOutlined,
-  HeartOutlined,
   InfoCircleOutlined,
   ReloadOutlined,
-  SendOutlined,
+  SearchOutlined,
   SwapOutlined,
-  UserOutlined,
 } from '@ant-design/icons';
 import {
   createPortalServiceRequest,
@@ -42,14 +34,13 @@ import {
   getWardLabel,
   inferWardFromAddress,
   NHA_TRANG_WARDS,
+  stripVietnameseAccents,
   type PortalAssignment,
   type PortalCustomer,
   type PortalService,
   type PortalServiceRequest,
 } from './portalApi';
-import { getPriorityMeta, mapRequestStatusToStep } from './requestStatus';
-
-const { Title, Text } = Typography;
+import { getPriorityMeta, mapRequestStatusToStep, type MappedRequestStatus } from './requestStatus';
 
 const STORAGE_KEY = 'careflow_portal_customer_id';
 const POLL_INTERVAL_MS = 10_000;
@@ -117,11 +108,17 @@ function capitalizeWords(text: string): string {
   return text.replace(/(^|\s)(\S)/g, (_m, sp: string, ch: string) => sp + ch.toUpperCase());
 }
 
-/** "Thứ Hai, 30/11/2026" theo giờ Việt Nam. */
-function formatVnWeekdayDate(isoString?: string | null): string {
-  if (!isoString) return '—';
+interface VnDateParts {
+  day: string;
+  month: string;
+  year: string;
+  weekday: string;
+}
+
+function vnDateParts(isoString?: string | null): VnDateParts | null {
+  if (!isoString) return null;
   const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return isoString;
+  if (Number.isNaN(date.getTime())) return null;
   const parts = new Intl.DateTimeFormat('vi-VN', {
     timeZone: VN_TZ,
     weekday: 'long',
@@ -131,7 +128,19 @@ function formatVnWeekdayDate(isoString?: string | null): string {
   }).formatToParts(date);
   const get = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((p) => p.type === type)?.value ?? '';
-  return `${capitalizeWords(get('weekday'))}, ${get('day')}/${get('month')}/${get('year')}`;
+  return {
+    day: get('day'),
+    month: get('month'),
+    year: get('year'),
+    weekday: capitalizeWords(get('weekday')),
+  };
+}
+
+/** "Thứ Hai, 30/11/2026" theo giờ Việt Nam. */
+function formatVnWeekdayDate(isoString?: string | null): string {
+  const p = vnDateParts(isoString);
+  if (!p) return isoString || '—';
+  return `${p.weekday}, ${p.day}/${p.month}/${p.year}`;
 }
 
 /** Khoá ngày (YYYY-MM-DD) theo giờ Việt Nam, dùng để so sánh cùng ngày. */
@@ -142,10 +151,79 @@ function vnDayKey(isoString?: string | null): string | null {
   return new Intl.DateTimeFormat('en-CA', { timeZone: VN_TZ }).format(date);
 }
 
+function formatVnTimeOnly(isoString?: string | null): string {
+  if (!isoString) return '—';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return isoString;
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: VN_TZ,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+}
+
 function requestCreatedMs(req: PortalServiceRequest): number {
   const ms = req.created_at ? new Date(req.created_at).getTime() : NaN;
   return Number.isNaN(ms) ? 0 : ms;
 }
+
+function initialsOf(fullName: string): string {
+  const words = fullName.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '?';
+  const first = words.length > 1 ? words[words.length - 2][0] : '';
+  return (first + words[words.length - 1][0]).toUpperCase();
+}
+
+/* ------------------------------------------------------------------ */
+/* Thành phần giao diện nhỏ                                            */
+/* ------------------------------------------------------------------ */
+
+const Avatar: React.FC<{ name: string; size?: number }> = ({ name, size = 36 }) => (
+  <span
+    aria-hidden
+    className="inline-flex items-center justify-center rounded-full bg-brand-100 text-brand-800 font-display font-semibold shrink-0"
+    style={{ width: size, height: size, fontSize: size * 0.38 }}
+  >
+    {initialsOf(name)}
+  </span>
+);
+
+const Wordmark: React.FC = () => (
+  <span className="inline-flex items-center gap-2 select-none">
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden>
+      <rect width="26" height="26" rx="8" fill="#1A73A0" />
+      <path
+        d="M7 13.5h3.2l1.6-3.8 2.6 7 1.7-3.2H19"
+        fill="none"
+        stroke="#fff"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+    <span className="font-display font-semibold text-[17px] tracking-tight text-brand-800">
+      CareFlow
+    </span>
+  </span>
+);
+
+/** Tiêu đề từng phần của form đặt lịch (là một trình tự thật nên có đánh số). */
+const SectionHeading: React.FC<{ index: number; title: string; hint?: React.ReactNode }> = ({
+  index,
+  title,
+  hint,
+}) => (
+  <div className="flex items-baseline gap-2.5 mb-3">
+    <span className="font-display text-[13px] font-semibold text-brand-600 tabular-nums w-4 shrink-0">
+      {index}
+    </span>
+    <div className="min-w-0">
+      <h3 className="font-display font-semibold text-[15px] text-ink m-0 leading-tight">{title}</h3>
+      {hint ? <p className="text-[12.5px] text-muted m-0 mt-0.5">{hint}</p> : null}
+    </div>
+  </div>
+);
 
 interface ServiceCardPickerProps {
   services: PortalService[];
@@ -156,10 +234,14 @@ interface ServiceCardPickerProps {
 /** Chọn dịch vụ dạng thẻ; dùng làm control của Form.Item service_id. */
 const ServiceCardPicker: React.FC<ServiceCardPickerProps> = ({ services, value, onChange }) => {
   if (services.length === 0) {
-    return <Text type="secondary">Chưa có dịch vụ nào khả dụng.</Text>;
+    return <p className="text-muted text-[13px] m-0">Chưa có dịch vụ nào khả dụng.</p>;
   }
   return (
-    <div role="radiogroup" className="grid grid-cols-1 min-[769px]:grid-cols-2 gap-2.5">
+    <div
+      role="radiogroup"
+      aria-label="Dịch vụ chăm sóc"
+      className="grid grid-cols-1 min-[769px]:grid-cols-2 gap-2"
+    >
       {services.map((srv) => {
         const selected = value === srv.service_id;
         const price = formatPrice(srv.base_price);
@@ -171,31 +253,30 @@ const ServiceCardPicker: React.FC<ServiceCardPickerProps> = ({ services, value, 
             aria-checked={selected}
             aria-label={`${srv.service_name}, khoảng ${srv.default_duration} phút${price ? `, ${price}` : ''}`}
             onClick={() => onChange?.(srv.service_id)}
-            className="relative text-left rounded-xl bg-white px-3 py-2.5 transition-colors cursor-pointer min-w-0 hover:bg-brand-50"
-            style={{
-              border: selected ? '2px solid #1A73A0' : '1px solid #E2E8F0',
-              padding: selected ? '9px 11px' : '10px 12px',
-              background: selected ? '#F1F8FC' : undefined,
-            }}
+            className={`cf-option relative text-left rounded-xl px-3.5 py-3 cursor-pointer min-w-0 ${
+              selected ? 'is-selected' : ''
+            }`}
           >
-            {selected ? (
-              <CheckCircleFilled
-                className="absolute top-2 right-2"
-                style={{ color: '#1A73A0', fontSize: 16 }}
-              />
-            ) : null}
-            <div className="font-semibold text-[14px] text-ink leading-snug pr-5 break-words">
+            <span
+              aria-hidden
+              className="cf-option-check absolute top-3 right-3 w-[18px] h-[18px] rounded-full flex items-center justify-center"
+            >
+              {selected ? <CheckOutlined style={{ fontSize: 10, color: '#fff' }} /> : null}
+            </span>
+            <span className="block font-semibold text-[14px] text-ink leading-snug pr-6 break-words">
               {srv.service_name}
-            </div>
-            {srv.description ? (
-              <div className="text-[12px] text-muted truncate mt-0.5" title={srv.description}>
+            </span>
+            {srv.description && !srv.description.includes(srv.service_name) ? (
+              <span className="block text-[12px] text-muted truncate mt-0.5" title={srv.description}>
                 {srv.description}
-              </div>
+              </span>
             ) : null}
-            <div className="flex flex-wrap items-center justify-between gap-x-2 mt-1.5 text-[12px]">
-              <span className="text-brand-700">Khoảng {srv.default_duration} phút</span>
-              {price ? <span className="font-semibold text-ink tabular-nums">{price}</span> : null}
-            </div>
+            <span className="flex flex-wrap items-center justify-between gap-x-2 mt-2 text-[12.5px]">
+              <span className="text-muted">Khoảng {srv.default_duration} phút</span>
+              {price ? (
+                <span className="font-display font-medium text-ink tabular-nums">{price}</span>
+              ) : null}
+            </span>
           </button>
         );
       })}
@@ -203,17 +284,95 @@ const ServiceCardPicker: React.FC<ServiceCardPickerProps> = ({ services, value, 
   );
 };
 
-function formatVnTimeOnly(isoString?: string | null): string {
-  if (!isoString) return '—';
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return isoString;
-  return new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
-}
+/** Ô ngày dạng tờ lịch: điểm nhận diện chính của danh sách lịch hẹn. */
+const DateLeaf: React.FC<{ iso: string; muted?: boolean }> = ({ iso, muted }) => {
+  const p = vnDateParts(iso);
+  if (!p) return null;
+  return (
+    <div
+      className={`cf-leaf self-start shrink-0 w-[64px] rounded-xl overflow-hidden text-center ${muted ? 'is-muted' : ''}`}
+      aria-label={`${p.weekday}, ${p.day}/${p.month}/${p.year}`}
+    >
+      <div className="cf-leaf-top text-[11px] font-semibold py-[3px]">Th{Number(p.month)}</div>
+      <div className="font-display font-semibold text-[26px] leading-none pt-1.5 tabular-nums">
+        {Number(p.day)}
+      </div>
+      <div className="text-[11px] pb-2 pt-1 cf-leaf-sub">{p.weekday}</div>
+    </div>
+  );
+};
+
+const STATUS_STYLE: Record<number, { bg: string; fg: string }> = {
+  0: { bg: '#EEF3F6', fg: '#3E5A6E' },
+  1: { bg: '#E3F1F8', fg: '#155F80' },
+  2: { bg: '#1A73A0', fg: '#FFFFFF' },
+  3: { bg: '#E7F6EE', fg: '#0F7A4A' },
+};
+
+const StatusPill: React.FC<{ mapped: MappedRequestStatus }> = ({ mapped }) => {
+  const style = STATUS_STYLE[mapped.stepIndex] ?? STATUS_STYLE[0];
+  const pill = (
+    <span
+      className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-[3px] text-[12px] font-semibold whitespace-nowrap"
+      style={{ background: style.bg, color: style.fg }}
+    >
+      {mapped.stepIndex === 2 ? (
+        <span className="cf-live-dot w-1.5 h-1.5 rounded-full bg-white" aria-hidden />
+      ) : null}
+      {mapped.label}
+    </span>
+  );
+  return mapped.inferredInProgress ? (
+    <Tooltip title="Theo giờ hẹn của nhân viên">{pill}</Tooltip>
+  ) : (
+    pill
+  );
+};
+
+/** Thanh tiến trình 4 đoạn: Chờ xử lý → Đã lên lịch/phân công → Đang thực hiện → Hoàn thành. */
+const ProgressTrack: React.FC<{ stepIndex: number; secondLabel: string; completed: boolean }> = ({
+  stepIndex,
+  secondLabel,
+  completed,
+}) => {
+  const labels = ['Chờ xử lý', secondLabel, 'Đang thực hiện', 'Hoàn thành'];
+  return (
+    <div
+      role="progressbar"
+      aria-valuemin={1}
+      aria-valuemax={4}
+      aria-valuenow={stepIndex + 1}
+      aria-valuetext={labels[stepIndex]}
+      className="grid grid-cols-4 gap-1"
+    >
+      {labels.map((label, i) => (
+        <div key={label} className="min-w-0">
+          <div
+            className="h-[4px] rounded-full"
+            style={{
+              background:
+                i <= stepIndex ? (completed ? '#0F7A4A' : '#1A73A0') : 'var(--color-line)',
+            }}
+          />
+          <div
+            className={`hidden min-[769px]:block text-[11px] mt-1.5 truncate ${
+              i === stepIndex ? 'text-ink font-semibold' : 'text-subtle'
+            }`}
+          >
+            {label}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const SEGMENT_STYLE: React.CSSProperties = {
+  flex: 1,
+  textAlign: 'center',
+  whiteSpace: 'nowrap',
+  paddingInline: 6,
+};
 
 interface RequestFormValues {
   service_id: number;
@@ -227,6 +386,50 @@ interface RequestFormValues {
   has_special_equip: boolean;
 }
 
+/** CSS riêng của cổng khách hàng (trạng thái chọn, tờ lịch, hiệu ứng thẻ mới). */
+const PORTAL_CSS = `
+  .cf-portal { font-family: var(--font-sans); }
+  .cf-option {
+    background: #fff;
+    border: 1px solid var(--color-line);
+    transition: border-color .15s ease, background-color .15s ease;
+  }
+  .cf-option:hover { border-color: var(--color-line-strong); background: #FAFDFE; }
+  .cf-option:focus-visible { outline: 2px solid #1A73A0; outline-offset: 2px; }
+  .cf-option .cf-option-check { border: 1.5px solid var(--color-line-strong); background: #fff; }
+  .cf-option.is-selected { border-color: #1A73A0; background: #F2F9FC; box-shadow: inset 0 0 0 1px #1A73A0; }
+  .cf-option.is-selected .cf-option-check { border-color: #1A73A0; background: #1A73A0; }
+
+  .cf-leaf { background: #fff; border: 1px solid var(--color-line-strong); color: var(--color-ink); }
+  .cf-leaf .cf-leaf-top { background: #1A73A0; color: #fff; }
+  .cf-leaf .cf-leaf-sub { color: var(--color-muted); }
+  .cf-leaf.is-muted { border-color: var(--color-line); color: var(--color-muted); }
+  .cf-leaf.is-muted .cf-leaf-top { background: #E9F0F4; color: var(--color-muted); }
+
+  .cf-row { position: relative; transition: background-color .2s ease; }
+  .cf-row.is-urgent::before {
+    content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px;
+    border-radius: 0 3px 3px 0; background: var(--color-urgent);
+  }
+  .cf-row.is-new { animation: cf-new-row 1s ease-in-out 3; }
+  @keyframes cf-new-row {
+    0%, 100% { box-shadow: inset 0 0 0 1.5px rgb(26 115 160 / 0); background-color: #fff; }
+    50% { box-shadow: inset 0 0 0 1.5px rgb(26 115 160 / 0.9); background-color: #F2F9FC; }
+  }
+  .cf-live-dot { animation: cf-live 1.6s ease-in-out infinite; }
+  @keyframes cf-live { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+  .cf-customer { transition: background-color .15s ease; }
+  .cf-customer:hover { background: var(--color-brand-50); }
+  .cf-customer:focus-visible { outline: 2px solid #1A73A0; outline-offset: -2px; }
+
+  .cf-slot.is-active { border-color: #1A73A0 !important; color: #155F80 !important; background: #F2F9FC !important; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cf-row.is-new, .cf-live-dot { animation: none; }
+  }
+`;
+
 export const CustomerPortal: React.FC = () => {
   const { message } = AntdApp.useApp();
   const [form] = Form.useForm<RequestFormValues>();
@@ -235,10 +438,7 @@ export const CustomerPortal: React.FC = () => {
   const [customers, setCustomers] = useState<PortalCustomer[]>([]);
   const [customersLoading, setCustomersLoading] = useState<boolean>(true);
   const [customersError, setCustomersError] = useState<string | null>(null);
-  const [pendingCustomerId, setPendingCustomerId] = useState<number | undefined>(() => {
-    const saved = readSavedCustomerId();
-    return saved ?? undefined;
-  });
+  const [customerQuery, setCustomerQuery] = useState<string>('');
   const [activeCustomerId, setActiveCustomerId] = useState<number | null>(() => readSavedCustomerId());
 
   // Services state
@@ -314,7 +514,7 @@ export const CustomerPortal: React.FC = () => {
     const endMins = watchedEndTime.hour() * 60 + watchedEndTime.minute();
     const diff = endMins - startMins;
     if (diff > 0 && diff < selectedService.default_duration) {
-      return `Khung giờ đã chọn (${diff} phút) ngắn hơn thời lượng mặc định của dịch vụ (${selectedService.default_duration} phút). Bạn vẫn có thể gửi yêu cầu.`;
+      return `Khung giờ đã chọn (${diff} phút) ngắn hơn thời lượng thường cần cho dịch vụ này (${selectedService.default_duration} phút). Bạn vẫn có thể gửi yêu cầu.`;
     }
     return null;
   }, [selectedService, watchedStartTime, watchedEndTime]);
@@ -344,7 +544,6 @@ export const CustomerPortal: React.FC = () => {
       // If saved customerId no longer exists in DB, clear it
       if (activeCustomerId !== null && !custList.some((c) => c.customer_id === activeCustomerId)) {
         setActiveCustomerId(null);
-        setPendingCustomerId(undefined);
         saveCustomerId(null);
       }
     } catch (err) {
@@ -457,18 +656,23 @@ export const CustomerPortal: React.FC = () => {
     };
   }, [requests]);
 
-  const handleEnterPortal = () => {
-    if (!pendingCustomerId) {
-      message.warning('Vui lòng chọn một tài khoản khách hàng mẫu.');
-      return;
-    }
-    saveCustomerId(pendingCustomerId);
-    setActiveCustomerId(pendingCustomerId);
+  const filteredCustomers = useMemo(() => {
+    const q = stripVietnameseAccents(customerQuery.trim());
+    if (!q) return customers;
+    return customers.filter((c) =>
+      stripVietnameseAccents(`${c.full_name} ${c.phone} ${c.address}`).includes(q)
+    );
+  }, [customers, customerQuery]);
+
+  const handleSelectCustomer = (customerId: number) => {
+    saveCustomerId(customerId);
+    setActiveCustomerId(customerId);
   };
 
   const handleSwitchAccount = () => {
     saveCustomerId(null);
     setActiveCustomerId(null);
+    setCustomerQuery('');
     setRequests([]);
     setSubmitError(null);
     setListError(null);
@@ -499,9 +703,9 @@ export const CustomerPortal: React.FC = () => {
       });
 
       const durText = created.predicted_duration
-        ? ` — thời lượng dự kiến khoảng ${created.predicted_duration} phút`
+        ? ` Thời lượng dự kiến khoảng ${created.predicted_duration} phút.`
         : '';
-      message.success(`Đã gửi yêu cầu REQ-${created.request_id}${durText}`);
+      message.success(`Đã gửi yêu cầu #${created.request_id}.${durText}`);
 
       resetFormForCustomer(activeCustomer);
       await loadRequestsAndAssignments(true);
@@ -525,24 +729,16 @@ export const CustomerPortal: React.FC = () => {
   // Screen 1: Account selector
   if (!activeCustomerId || !activeCustomer) {
     return (
-      <div className="min-h-screen bg-canvas flex items-center justify-center p-4">
-        <Card
-          className="w-full max-w-lg border border-line shadow-sm"
-          styles={{ body: { padding: 28 } }}
-        >
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-10 h-10 rounded-xl bg-brand-600 text-white flex items-center justify-center shrink-0">
-              <HeartOutlined style={{ fontSize: 20 }} />
-            </div>
-            <div>
-              <Title level={4} style={{ margin: 0, color: '#0F4A63' }}>
-                CareFlow – Cổng khách hàng (demo)
-              </Title>
-              <Text type="secondary" style={{ fontSize: 13 }}>
-                Đặt lịch chăm sóc y tế tại nhà &amp; theo dõi trạng thái xử lý
-              </Text>
-            </div>
-          </div>
+      <div className="cf-portal min-h-screen bg-canvas text-ink">
+        <style>{PORTAL_CSS}</style>
+        <div className="max-w-[440px] mx-auto px-4 pt-[12vh] pb-10">
+          <Wordmark />
+          <h1 className="font-display font-semibold text-[26px] leading-tight text-ink mt-8 mb-2">
+            Chọn tài khoản để tiếp tục
+          </h1>
+          <p className="text-[14px] text-muted m-0 mb-6">
+            Đặt lịch chăm sóc tại nhà và theo dõi từng yêu cầu của bạn.
+          </p>
 
           {customersError ? (
             <Alert
@@ -559,79 +755,73 @@ export const CustomerPortal: React.FC = () => {
             />
           ) : null}
 
-          {customersLoading ? (
-            <div className="py-10 flex flex-col items-center gap-2">
-              <Spin />
-              <Text type="secondary">Đang tải danh sách khách hàng mẫu...</Text>
-            </div>
-          ) : (
-            <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-              <div>
-                <Text strong style={{ display: 'block', marginBottom: 6 }}>
-                  Chọn tài khoản khách hàng demo
-                </Text>
-                <Select
-                  showSearch
-                  size="large"
-                  style={{ width: '100%' }}
-                  placeholder="Tìm theo tên, số điện thoại hoặc địa chỉ..."
-                  value={pendingCustomerId}
-                  onChange={(val) => setPendingCustomerId(val)}
-                  optionFilterProp="label"
-                  options={customers.map((c) => ({
-                    value: c.customer_id,
-                    label: `${c.full_name} · ${c.phone} · ${c.address}`,
-                  }))}
-                  optionRender={(option) => {
-                    const cust = customers.find((c) => c.customer_id === option.value);
-                    if (!cust) return option.label;
-                    return (
-                      <div className="py-0.5">
-                        <div className="font-semibold text-ink">
-                          {cust.full_name}{' '}
-                          <span className="font-normal text-muted text-xs">({cust.phone})</span>
-                        </div>
-                        <div className="text-xs text-muted truncate">{cust.address}</div>
-                      </div>
-                    );
-                  }}
-                />
-              </div>
-
-              <Button
-                type="primary"
+          <div className="bg-white rounded-2xl border border-line overflow-hidden">
+            <div className="p-3 border-b border-line">
+              <Input
+                allowClear
                 size="large"
-                block
-                disabled={!pendingCustomerId}
-                onClick={handleEnterPortal}
-              >
-                Vào cổng khách hàng
-              </Button>
+                variant="filled"
+                prefix={<SearchOutlined className="text-subtle" />}
+                placeholder="Tìm theo tên, số điện thoại hoặc địa chỉ"
+                value={customerQuery}
+                onChange={(e) => setCustomerQuery(e.target.value)}
+                aria-label="Tìm tài khoản"
+              />
+            </div>
 
-              <Text type="secondary" style={{ fontSize: 12, display: 'block', textAlign: 'center' }}>
-                Bản demo dùng tài khoản khách hàng mẫu, không có xác thực mật khẩu.
-              </Text>
-            </Space>
-          )}
-        </Card>
+            {customersLoading ? (
+              <div className="py-12 flex flex-col items-center gap-2">
+                <Spin />
+                <span className="text-muted text-[13px]">Đang tải tài khoản...</span>
+              </div>
+            ) : filteredCustomers.length === 0 ? (
+              <p className="text-muted text-[13px] text-center py-10 m-0">
+                Không tìm thấy tài khoản phù hợp.
+              </p>
+            ) : (
+              <ul className="list-none m-0 p-0 max-h-[50vh] overflow-y-auto divide-y divide-line">
+                {filteredCustomers.map((c) => (
+                  <li key={c.customer_id}>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCustomer(c.customer_id)}
+                      className="cf-customer w-full flex items-center gap-3 px-4 py-3 text-left bg-transparent border-0 cursor-pointer"
+                    >
+                      <Avatar name={c.full_name} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold text-[14px] text-ink truncate">
+                          {c.full_name}
+                        </span>
+                        <span className="block text-[12.5px] text-muted truncate">
+                          {c.phone}, {c.address}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <p className="text-[12px] text-subtle mt-4 m-0">
+            Bản demo dùng tài khoản khách hàng mẫu, không cần mật khẩu.
+          </p>
+        </div>
       </div>
     );
   }
 
-  const renderRequestCard = (req: PortalServiceRequest) => {
+  const renderRequestRow = (req: PortalServiceRequest) => {
     const asg = assignmentByRequestId.get(req.request_id);
     const mapped = mapRequestStatusToStep(req.status, asg);
     const prio = getPriorityMeta(req.priority);
     const isHighlighted = highlightedRequestId === req.request_id;
     const isCompleted = mapped.stepIndex === 3;
-
-    const statusTagColor =
-      mapped.tone === 'brand' ? 'processing' : mapped.tone === 'warning' ? 'warning' : 'default';
+    const secondLabel =
+      req.status === 'scheduled' || req.status === 'proposed' ? 'Đã lên lịch' : 'Đã phân công';
 
     const sameDayAppointment =
       asg && vnDayKey(asg.scheduled_start) === vnDayKey(req.preferred_start);
-
-    const borderClass = prio.isUrgent ? 'border-line border-l-4 border-l-urgent' : 'border-line';
 
     return (
       <div
@@ -639,514 +829,486 @@ export const CustomerPortal: React.FC = () => {
         ref={(el) => {
           requestCardRefs.current[req.request_id] = el;
         }}
-        className={`bg-white rounded-2xl border p-4 sm:p-5 transition-colors min-w-0 ${borderClass}`}
-        style={{
-          borderTopColor: isHighlighted ? '#1A73A0' : undefined,
-          borderRightColor: isHighlighted ? '#1A73A0' : undefined,
-          borderBottomColor: isHighlighted ? '#1A73A0' : undefined,
-          borderLeftColor: isHighlighted && !prio.isUrgent ? '#1A73A0' : undefined,
-          animation: isHighlighted ? 'portal-new-card-pulse 1s ease-in-out 3' : undefined,
-        }}
+        className={`cf-row flex gap-4 px-4 sm:px-5 py-4 bg-white ${prio.isUrgent ? 'is-urgent' : ''} ${
+          isHighlighted ? 'is-new' : ''
+        }`}
       >
-        {/* Card Header */}
-        <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono-num font-bold text-[14px] text-brand-800">
-                REQ-{req.request_id}
-              </span>
-              {prio.isUrgent ? (
-                <Tag color="error" style={{ marginInlineEnd: 0 }}>
-                  Khẩn cấp
-                </Tag>
-              ) : prio.isLow ? (
-                <Tag color="default" style={{ marginInlineEnd: 0 }}>
-                  Thấp
-                </Tag>
-              ) : (
-                <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                  Bình thường
-                </Tag>
-              )}
-              {req.has_special_equip ? (
-                <Tag color="purple" style={{ marginInlineEnd: 0 }}>
-                  Thiết bị đặc biệt
-                </Tag>
-              ) : null}
-            </div>
-            <div className="font-display font-semibold text-[16px] text-ink mt-1 break-words">
+        <DateLeaf iso={req.preferred_start} muted={isCompleted} />
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
+            <h4
+              className={`font-display font-semibold text-[15.5px] leading-snug m-0 break-words min-w-0 ${
+                isCompleted ? 'text-ink-soft' : 'text-ink'
+              }`}
+            >
               {req.service_name || `Dịch vụ #${req.service_id}`}
-            </div>
+            </h4>
+            <StatusPill mapped={mapped} />
           </div>
 
-          <Tooltip title={mapped.inferredInProgress ? 'Theo giờ hẹn của nhân viên' : undefined}>
-            {isCompleted ? (
-              <Tag
-                variant="filled"
-                style={{
-                  marginInlineEnd: 0,
-                  fontSize: 12,
-                  background: '#E7F6EE',
-                  color: '#0F7A4A',
-                  fontWeight: 600,
-                }}
-              >
-                {mapped.label}
-              </Tag>
-            ) : (
-              <Tag color={statusTagColor} style={{ marginInlineEnd: 0, fontSize: 12 }}>
-                {mapped.label}
-              </Tag>
-            )}
-          </Tooltip>
-        </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[13px] text-ink-soft">
+            <span className="tabular-nums font-semibold">
+              {formatVnTimeOnly(req.preferred_start)} – {formatVnTimeOnly(req.preferred_end)}
+            </span>
+            <span className="inline-flex items-center gap-1 text-muted">
+              Dự kiến{' '}
+              {req.predicted_duration ? `khoảng ${req.predicted_duration} phút` : 'đang tính'}
+              <Tooltip title="Ước tính bởi hệ thống dựa trên dữ liệu mô phỏng">
+                <InfoCircleOutlined
+                  className="text-subtle cursor-help"
+                  aria-label="Ước tính bởi hệ thống dựa trên dữ liệu mô phỏng"
+                />
+              </Tooltip>
+            </span>
+            {prio.isUrgent ? (
+              <span className="text-urgent font-semibold text-[12px]">Khẩn cấp</span>
+            ) : prio.isLow ? (
+              <span className="text-muted text-[12px]">Ưu tiên thấp</span>
+            ) : null}
+            {req.has_special_equip ? (
+              <span className="text-ink-soft text-[12px]">Cần thiết bị đặc biệt</span>
+            ) : null}
+          </div>
 
-        {/* Metadata */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[13px] text-ink-soft mb-4">
-          <div className="flex items-center gap-2 min-w-0">
-            <CalendarOutlined className="text-brand-600 shrink-0" />
-            <span className="tabular-nums">
-              {formatVnWeekdayDate(req.preferred_start)} · {formatVnTimeOnly(req.preferred_start)} –{' '}
-              {formatVnTimeOnly(req.preferred_end)}
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <ClockCircleOutlined className="text-lav-700 shrink-0" />
-            <span>
-              Thời lượng dự kiến:{' '}
-              <strong className="tabular-nums">
-                {req.predicted_duration ? `khoảng ${req.predicted_duration} phút` : 'Đang tính'}
-              </strong>
-            </span>
-            <Tooltip title="Ước tính bởi hệ thống dựa trên dữ liệu mô phỏng">
-              <InfoCircleOutlined
-                className="text-muted cursor-help"
-                aria-label="Ước tính bởi hệ thống dựa trên dữ liệu mô phỏng"
-              />
-            </Tooltip>
-          </div>
-          <div className="flex items-start gap-2 sm:col-span-2 min-w-0">
-            <EnvironmentOutlined className="text-brand-600 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-1.5 mt-1 text-[12.5px] text-muted min-w-0">
+            <EnvironmentOutlined className="mt-[3px] shrink-0" />
             <span className="break-words min-w-0">
               {req.address}
-              {req.district_code ? ` · Phường ${getWardLabel(req.district_code)}` : ''}
+              {req.district_code ? `, Phường ${getWardLabel(req.district_code)}` : ''}
             </span>
           </div>
-        </div>
 
-        {/* Assigned Staff Info */}
-        {asg ? (
-          <div className="mb-4 px-3 py-2.5 rounded-xl bg-brand-50 border border-brand-200 flex flex-wrap items-center justify-between gap-2 text-[13px]">
-            <div>
-              <span className="text-muted">Nhân viên phụ trách: </span>
-              <strong className="text-brand-800">
-                {asg.employee_name || `Nhân viên #${asg.employee_id}`}
-              </strong>
+          {asg ? (
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-canvas px-3 py-2 text-[13px]">
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Avatar
+                  name={asg.employee_name || `NV ${asg.employee_id}`}
+                  size={22}
+                />
+                <span className="text-ink font-semibold truncate">
+                  {asg.employee_name || `Nhân viên #${asg.employee_id}`}
+                </span>
+              </span>
+              <span className="text-ink-soft tabular-nums">
+                Giờ hẹn:{' '}
+                {sameDayAppointment ? '' : `${formatVnWeekdayDate(asg.scheduled_start)}, `}
+                {formatVnTimeOnly(asg.scheduled_start)} – {formatVnTimeOnly(asg.scheduled_end)}
+              </span>
             </div>
-            <div className="text-brand-700 font-medium tabular-nums">
-              Giờ hẹn:{' '}
-              {sameDayAppointment ? '' : `${formatVnWeekdayDate(asg.scheduled_start)} · `}
-              {formatVnTimeOnly(asg.scheduled_start)} – {formatVnTimeOnly(asg.scheduled_end)}
-            </div>
+          ) : null}
+
+          <div className="mt-3">
+            <ProgressTrack
+              stepIndex={mapped.stepIndex}
+              secondLabel={secondLabel}
+              completed={isCompleted}
+            />
           </div>
-        ) : null}
 
-        {/* 4-Step Progress Bar */}
-        <Steps
-          size="small"
-          orientation={isMobile ? 'vertical' : 'horizontal'}
-          current={mapped.stepIndex}
-          items={[
-            { title: 'Chờ xử lý' },
-            {
-              title:
-                req.status === 'scheduled' || req.status === 'proposed'
-                  ? 'Đã lên lịch'
-                  : 'Đã phân công',
-            },
-            {
-              title: mapped.inferredInProgress ? (
-                <Tooltip title="Theo giờ hẹn của nhân viên">
-                  <span>Đang thực hiện</span>
-                </Tooltip>
-              ) : (
-                'Đang thực hiện'
-              ),
-            },
-            { title: 'Hoàn thành' },
-          ]}
-        />
+          <div className="mt-2 text-[11.5px] text-subtle tabular-nums">Mã yêu cầu #{req.request_id}</div>
+        </div>
       </div>
     );
   };
 
+  const summaryDate =
+    watchedDate && watchedStartTime && watchedEndTime
+      ? `${formatVnWeekdayDate(
+          `${watchedDate.format('YYYY-MM-DD')}T${watchedStartTime.format('HH:mm')}:00+07:00`
+        )}, ${watchedStartTime.format('HH:mm')} – ${watchedEndTime.format('HH:mm')}`
+      : null;
+
+  const updatedText = lastUpdatedAt
+    ? `Cập nhật lúc ${lastUpdatedAt.toLocaleTimeString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })}`
+    : 'Tự động cập nhật';
+
   // Screen 2: Customer Portal (Form + My Requests)
   return (
-    <div className="min-h-screen bg-canvas text-ink overflow-x-hidden">
-      <style>{`
-        @keyframes portal-new-card-pulse {
-          0%, 100% { box-shadow: 0 0 0 0 rgb(26 115 160 / 0); }
-          50% { box-shadow: 0 0 0 5px rgb(26 115 160 / 0.22); }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          [style*="portal-new-card-pulse"] { animation: none !important; }
-        }
-      `}</style>
-      {/* Minimal Header */}
-      <header className="bg-white border-b border-line sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-brand-600 text-white flex items-center justify-center shrink-0">
-              <HeartOutlined style={{ fontSize: 18 }} />
-            </div>
-            <div className="min-w-0">
-              <div className="font-display font-semibold text-[16px] text-brand-800 leading-tight truncate">
-                CareFlow – Cổng khách hàng
-              </div>
-              <div className="text-[12px] text-muted truncate">
-                Đặt lịch &amp; theo dõi yêu cầu chăm sóc tại nhà
-              </div>
-            </div>
-          </div>
+    <div className="cf-portal min-h-screen bg-canvas text-ink overflow-x-hidden">
+      <style>{PORTAL_CSS}</style>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-brand-50 border border-brand-200 text-[13px]">
-              <UserOutlined className="text-brand-600" />
-              <span className="font-semibold text-brand-800">{activeCustomer.full_name}</span>
-              <span className="text-muted text-[12px]">({activeCustomer.phone})</span>
-            </div>
-            <Button
-              icon={<SwapOutlined />}
-              onClick={handleSwitchAccount}
-              aria-label="Đổi tài khoản"
-              title={isMobile ? `Đổi tài khoản (${activeCustomer.full_name})` : undefined}
-            >
-              {isMobile ? null : 'Đổi tài khoản'}
-            </Button>
+      <header className="bg-white/90 backdrop-blur border-b border-line sticky top-0 z-20">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <Wordmark />
+          <div className="flex items-center gap-2 min-w-0">
+            <Avatar name={activeCustomer.full_name} size={30} />
+            <span className="hidden sm:block text-[13.5px] font-semibold text-ink truncate max-w-[200px]">
+              {activeCustomer.full_name}
+            </span>
+            <Tooltip title="Đổi tài khoản">
+              <Button
+                type="text"
+                icon={<SwapOutlined />}
+                onClick={handleSwitchAccount}
+                aria-label="Đổi tài khoản"
+              />
+            </Tooltip>
           </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Create Service Request Form */}
-        <section className="lg:col-span-5">
-          <Card
-            title={
-              <span className="font-display text-brand-800">Tạo yêu cầu dịch vụ</span>
-            }
-            className="border border-line shadow-sm"
-          >
-            {servicesError ? (
-              <Alert
-                type="error"
-                showIcon
-                message="Không tải được danh mục dịch vụ"
-                description={servicesError}
-                className="mb-4"
-              />
-            ) : null}
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-7 pb-12">
+        <div className="mb-6">
+          <h1 className="font-display font-semibold text-[24px] sm:text-[28px] leading-tight text-ink m-0">
+            Xin chào, {activeCustomer.full_name}
+          </h1>
+          <p className="text-[14px] text-muted m-0 mt-1">
+            Đặt lịch chăm sóc tại nhà và theo dõi tiến trình từng yêu cầu.
+          </p>
+        </div>
 
-            {submitError ? (
-              <Alert
-                type="error"
-                showIcon
-                closable
-                onClose={() => setSubmitError(null)}
-                message="Không thể gửi yêu cầu"
-                description={submitError}
-                className="mb-4"
-              />
-            ) : null}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: booking sheet */}
+          <section className="lg:col-span-5 bg-white rounded-2xl border border-line" aria-labelledby="cf-book">
+            <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-line">
+              <h2 id="cf-book" className="font-display font-semibold text-[17px] text-ink m-0">
+                Đặt lịch mới
+              </h2>
+            </div>
 
-            <Form
-              form={form}
-              layout="vertical"
-              onFinish={handleSubmitRequest}
-              requiredMark={false}
-            >
-              <Form.Item
-                name="service_id"
-                label="Dịch vụ chăm sóc"
-                rules={[{ required: true, message: 'Vui lòng chọn dịch vụ cần chăm sóc.' }]}
-              >
-                <ServiceCardPicker services={services} />
-              </Form.Item>
-
-              <Form.Item
-                name="preferred_date"
-                label="Ngày mong muốn"
-                rules={[{ required: true, message: 'Vui lòng chọn ngày mong muốn.' }]}
-              >
-                <DatePicker
-                  style={{ width: '100%' }}
-                  format="DD/MM/YYYY"
-                  placeholder="Chọn ngày"
-                  disabledDate={(current) => Boolean(current && current < dayjs().startOf('day'))}
-                />
-              </Form.Item>
-
-              <div className="grid grid-cols-2 gap-3">
-                <Form.Item
-                  name="start_time"
-                  label="Từ giờ"
-                  rules={[{ required: true, message: 'Chọn giờ bắt đầu.' }]}
-                >
-                  <TimePicker
-                    style={{ width: '100%' }}
-                    format="HH:mm"
-                    minuteStep={15}
-                    needConfirm={false}
-                    placeholder="Từ"
-                    disabledTime={disabledStartTime}
-                  />
-                </Form.Item>
-
-                <Form.Item
-                  name="end_time"
-                  label="Đến giờ"
-                  dependencies={['start_time']}
-                  rules={[
-                    { required: true, message: 'Chọn giờ kết thúc.' },
-                    ({ getFieldValue }) => ({
-                      validator(_, value: Dayjs | undefined) {
-                        const start: Dayjs | undefined = getFieldValue('start_time');
-                        if (!value || !start) return Promise.resolve();
-                        const startMins = start.hour() * 60 + start.minute();
-                        const endMins = value.hour() * 60 + value.minute();
-                        if (endMins <= startMins) {
-                          return Promise.reject(
-                            new Error('Giờ kết thúc phải sau giờ bắt đầu.')
-                          );
-                        }
-                        return Promise.resolve();
-                      },
-                    }),
-                  ]}
-                >
-                  <TimePicker
-                    style={{ width: '100%' }}
-                    format="HH:mm"
-                    minuteStep={15}
-                    needConfirm={false}
-                    placeholder="Đến"
-                  />
-                </Form.Item>
-              </div>
-
-              <div className="flex flex-wrap gap-2 -mt-2 mb-5" aria-label="Chọn nhanh khung giờ">
-                {QUICK_SLOTS.map((slot) => {
-                  const passed = isTodaySelected && dayjs().hour() >= slot.start;
-                  const active =
-                    watchedStartTime?.hour() === slot.start &&
-                    watchedStartTime?.minute() === 0 &&
-                    watchedEndTime?.hour() === slot.end &&
-                    watchedEndTime?.minute() === 0;
-                  return (
-                    <Button
-                      key={slot.label}
-                      size="small"
-                      color={active ? 'primary' : 'default'}
-                      variant="outlined"
-                      aria-pressed={active}
-                      disabled={passed}
-                      onClick={() => applyQuickSlot(slot.start, slot.end)}
-                    >
-                      {slot.label}
-                    </Button>
-                  );
-                })}
-              </div>
-
-              {durationWarning ? (
+            <div className="px-5 sm:px-6 py-5">
+              {servicesError ? (
                 <Alert
-                  type="warning"
+                  type="error"
                   showIcon
-                  message={durationWarning}
+                  message="Không tải được danh mục dịch vụ"
+                  description={servicesError}
                   className="mb-4"
                 />
               ) : null}
 
-              <Form.Item
-                name="address"
-                label="Địa chỉ thực hiện"
-                rules={[
-                  { required: true, message: 'Vui lòng nhập địa chỉ.' },
-                  { whitespace: true, message: 'Địa chỉ không được để trống.' },
-                ]}
-                extra={
-                  addressModifiedFromProfile ? (
-                    <span className="text-[12px] text-muted">
-                      Toạ độ lấy theo hồ sơ khách hàng (dữ liệu demo)
-                    </span>
-                  ) : null
-                }
-              >
-                <Input placeholder="Số nhà, tên đường..." />
-              </Form.Item>
-
-              <Form.Item
-                name="district_code"
-                label="Phường (TP. Nha Trang)"
-                rules={[{ required: true, message: 'Vui lòng chọn phường.' }]}
-              >
-                <Select
-                  options={NHA_TRANG_WARDS.map((w) => ({
-                    value: w.code,
-                    label: `Phường ${w.label}`,
-                  }))}
+              {submitError ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  closable
+                  onClose={() => setSubmitError(null)}
+                  message="Không thể gửi yêu cầu"
+                  description={submitError}
+                  className="mb-4"
                 />
-              </Form.Item>
-
-              <Form.Item
-                name="priority"
-                label="Mức độ ưu tiên"
-                rules={[{ required: true, message: 'Vui lòng chọn mức độ ưu tiên.' }]}
-                extra={
-                  <span className="text-[12px] text-muted">
-                    Chọn Khẩn cấp khi cần nhân viên đến sớm nhất có thể.
-                  </span>
-                }
-              >
-                <Radio.Group optionType="button" buttonStyle="solid">
-                  <Radio.Button
-                    value={1}
-                    style={
-                      watchedPriority === 1
-                        ? { background: 'var(--color-urgent)', borderColor: 'var(--color-urgent)' }
-                        : undefined
-                    }
-                  >
-                    <span
-                      className={`font-semibold ${watchedPriority === 1 ? 'text-white' : 'text-urgent'}`}
-                    >
-                      Khẩn cấp
-                    </span>
-                  </Radio.Button>
-                  <Radio.Button value={2}>Bình thường</Radio.Button>
-                  <Radio.Button value={3}>Thấp</Radio.Button>
-                </Radio.Group>
-              </Form.Item>
-
-              {/* forceRender giữ các Form.Item luôn được mount để vẫn gửi giá trị mặc định khi đang thu gọn */}
-              <Collapse
-                className="mb-5"
-                size="small"
-                items={[
-                  {
-                    key: 'extra',
-                    label: 'Thông tin thêm (không bắt buộc)',
-                    forceRender: true,
-                    children: (
-                      <>
-                        <Form.Item name="complexity_level" label="Tình trạng người bệnh">
-                          <Radio.Group>
-                            <Space orientation="vertical" size={4}>
-                              <Radio value={1}>Đơn giản</Radio>
-                              <Radio value={2}>Cần theo dõi nhiều chỉ số</Radio>
-                              <Radio value={3}>Phức tạp / sau phẫu thuật</Radio>
-                            </Space>
-                          </Radio.Group>
-                        </Form.Item>
-
-                        <Form.Item
-                          name="has_special_equip"
-                          valuePropName="checked"
-                          style={{ marginBottom: 0 }}
-                        >
-                          <Checkbox>Cần mang theo thiết bị y tế đặc biệt</Checkbox>
-                        </Form.Item>
-                      </>
-                    ),
-                  },
-                ]}
-              />
-
-              <Button
-                type="primary"
-                htmlType="submit"
-                size="large"
-                block
-                icon={<SendOutlined />}
-                loading={submitting}
-              >
-                Gửi yêu cầu
-              </Button>
-            </Form>
-          </Card>
-        </section>
-
-        {/* Right: My Requests List & Live Status */}
-        <section className="lg:col-span-7 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-3 rounded-2xl border border-line">
-            <div>
-              <Title level={5} style={{ margin: 0, color: '#0F4A63' }}>
-                Yêu cầu của tôi ({requests.length})
-              </Title>
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                Tự động cập nhật mỗi 10 giây
-                {lastUpdatedAt
-                  ? ` · Lần cuối: ${lastUpdatedAt.toLocaleTimeString('vi-VN', { hour12: false })}`
-                  : ''}
-              </Text>
-            </div>
-            <Button
-              icon={<ReloadOutlined />}
-              loading={listLoading}
-              onClick={() => void loadRequestsAndAssignments(false)}
-            >
-              Làm mới
-            </Button>
-          </div>
-
-          {listError ? (
-            <Alert
-              type="error"
-              showIcon
-              message="Không thể tải danh sách yêu cầu"
-              description={listError}
-              action={
-                <Button size="small" onClick={() => void loadRequestsAndAssignments(false)}>
-                  Thử lại
-                </Button>
-              }
-            />
-          ) : null}
-
-          {listLoading && requests.length === 0 ? (
-            <Card className="border border-line">
-              <div className="py-12 flex flex-col items-center gap-2">
-                <Spin />
-                <Text type="secondary">Đang tải yêu cầu của bạn...</Text>
-              </div>
-            </Card>
-          ) : requests.length === 0 ? (
-            <Card className="border border-line">
-              <Empty
-                description={
-                  isMobile
-                    ? 'Bạn chưa có yêu cầu nào. Điền thông tin ở phía trên để đặt lịch chăm sóc.'
-                    : 'Bạn chưa có yêu cầu nào. Điền thông tin bên trái để đặt lịch chăm sóc.'
-                }
-              />
-            </Card>
-          ) : (
-            <div className="space-y-4">
-              {activeRequests.map(renderRequestCard)}
-              {completedRequests.length > 0 ? (
-                <>
-                  <div className="flex items-center gap-3 pt-2" role="separator">
-                    <span className="text-[12px] font-semibold uppercase tracking-wide text-muted whitespace-nowrap">
-                      Đã hoàn thành ({completedRequests.length})
-                    </span>
-                    <div className="flex-1 h-px bg-line" />
-                  </div>
-                  {completedRequests.map(renderRequestCard)}
-                </>
               ) : null}
+
+              <Form
+                form={form}
+                layout="vertical"
+                onFinish={handleSubmitRequest}
+                requiredMark={false}
+              >
+                <SectionHeading index={1} title="Chọn dịch vụ" />
+                <Form.Item
+                  name="service_id"
+                  rules={[{ required: true, message: 'Vui lòng chọn dịch vụ cần chăm sóc.' }]}
+                  className="!mb-6"
+                >
+                  <ServiceCardPicker services={services} />
+                </Form.Item>
+
+                <SectionHeading index={2} title="Chọn thời gian" hint="Khung giờ bạn muốn nhân viên đến." />
+                <Form.Item
+                  name="preferred_date"
+                  label="Ngày"
+                  rules={[{ required: true, message: 'Vui lòng chọn ngày mong muốn.' }]}
+                >
+                  <DatePicker
+                    style={{ width: '100%' }}
+                    format="DD/MM/YYYY"
+                    placeholder="Chọn ngày"
+                    disabledDate={(current) => Boolean(current && current < dayjs().startOf('day'))}
+                  />
+                </Form.Item>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <Form.Item
+                    name="start_time"
+                    label="Từ"
+                    rules={[{ required: true, message: 'Chọn giờ bắt đầu.' }]}
+                  >
+                    <TimePicker
+                      style={{ width: '100%' }}
+                      format="HH:mm"
+                      minuteStep={15}
+                      needConfirm={false}
+                      placeholder="Từ"
+                      disabledTime={disabledStartTime}
+                    />
+                  </Form.Item>
+
+                  <Form.Item
+                    name="end_time"
+                    label="Đến"
+                    dependencies={['start_time']}
+                    rules={[
+                      { required: true, message: 'Chọn giờ kết thúc.' },
+                      ({ getFieldValue }) => ({
+                        validator(_, value: Dayjs | undefined) {
+                          const start: Dayjs | undefined = getFieldValue('start_time');
+                          if (!value || !start) return Promise.resolve();
+                          const startMins = start.hour() * 60 + start.minute();
+                          const endMins = value.hour() * 60 + value.minute();
+                          if (endMins <= startMins) {
+                            return Promise.reject(new Error('Giờ kết thúc phải sau giờ bắt đầu.'));
+                          }
+                          return Promise.resolve();
+                        },
+                      }),
+                    ]}
+                  >
+                    <TimePicker
+                      style={{ width: '100%' }}
+                      format="HH:mm"
+                      minuteStep={15}
+                      needConfirm={false}
+                      placeholder="Đến"
+                    />
+                  </Form.Item>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 -mt-2 mb-4" aria-label="Chọn nhanh khung giờ">
+                  {QUICK_SLOTS.map((slot) => {
+                    const passed = isTodaySelected && dayjs().hour() >= slot.start;
+                    const active =
+                      watchedStartTime?.hour() === slot.start &&
+                      watchedStartTime?.minute() === 0 &&
+                      watchedEndTime?.hour() === slot.end &&
+                      watchedEndTime?.minute() === 0;
+                    return (
+                      <Button
+                        key={slot.label}
+                        size="small"
+                        shape="round"
+                        className={`cf-slot ${active ? 'is-active' : ''}`}
+                        aria-pressed={active}
+                        disabled={passed}
+                        onClick={() => applyQuickSlot(slot.start, slot.end)}
+                      >
+                        {slot.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+
+                {durationWarning ? (
+                  <Alert type="warning" showIcon message={durationWarning} className="mb-4" />
+                ) : null}
+
+                <div className="h-px bg-line my-5" />
+
+                <SectionHeading index={3} title="Địa chỉ chăm sóc" />
+                <Form.Item
+                  name="address"
+                  label="Số nhà, tên đường"
+                  rules={[
+                    { required: true, message: 'Vui lòng nhập địa chỉ.' },
+                    { whitespace: true, message: 'Địa chỉ không được để trống.' },
+                  ]}
+                  extra={
+                    addressModifiedFromProfile ? (
+                      <span className="text-[12px] text-muted">
+                        Vị trí trên bản đồ vẫn lấy theo hồ sơ khách hàng (dữ liệu demo).
+                      </span>
+                    ) : null
+                  }
+                >
+                  <Input placeholder="Số nhà, tên đường..." />
+                </Form.Item>
+
+                <Form.Item
+                  name="district_code"
+                  label="Phường (TP. Nha Trang)"
+                  rules={[{ required: true, message: 'Vui lòng chọn phường.' }]}
+                >
+                  <Select
+                    options={NHA_TRANG_WARDS.map((w) => ({
+                      value: w.code,
+                      label: `Phường ${w.label}`,
+                    }))}
+                  />
+                </Form.Item>
+
+                <div className="h-px bg-line my-5" />
+
+                <SectionHeading index={4} title="Mức độ ưu tiên" />
+                <Form.Item
+                  name="priority"
+                  rules={[{ required: true, message: 'Vui lòng chọn mức độ ưu tiên.' }]}
+                  extra={
+                    <span className="text-[12px] text-muted">
+                      Chọn Khẩn cấp khi cần nhân viên đến sớm nhất có thể.
+                    </span>
+                  }
+                >
+                  <Radio.Group
+                    optionType="button"
+                    buttonStyle="solid"
+                    style={{ display: 'flex', width: '100%' }}
+                  >
+                    <Radio.Button
+                      value={1}
+                      className="flex-1 text-center"
+                      style={{
+                        ...SEGMENT_STYLE,
+                        ...(watchedPriority === 1
+                          ? { background: 'var(--color-urgent)', borderColor: 'var(--color-urgent)' }
+                          : null),
+                      }}
+                    >
+                      <span
+                        className={`font-semibold ${watchedPriority === 1 ? 'text-white' : 'text-urgent'}`}
+                      >
+                        Khẩn cấp
+                      </span>
+                    </Radio.Button>
+                    <Radio.Button value={2} className="flex-1 text-center" style={SEGMENT_STYLE}>
+                      Bình thường
+                    </Radio.Button>
+                    <Radio.Button value={3} className="flex-1 text-center" style={SEGMENT_STYLE}>
+                      Thấp
+                    </Radio.Button>
+                  </Radio.Group>
+                </Form.Item>
+
+                {/* forceRender giữ các Form.Item luôn được mount để vẫn gửi giá trị mặc định khi đang thu gọn */}
+                <Collapse
+                  ghost
+                  className="mb-5 -mx-4"
+                  items={[
+                    {
+                      key: 'extra',
+                      label: (
+                        <span className="text-[13.5px] font-semibold text-brand-700">
+                          Thông tin thêm (không bắt buộc)
+                        </span>
+                      ),
+                      forceRender: true,
+                      children: (
+                        <>
+                          <Form.Item name="complexity_level" label="Tình trạng người bệnh">
+                            <Radio.Group>
+                              <Space orientation="vertical" size={6}>
+                                <Radio value={1}>Đơn giản</Radio>
+                                <Radio value={2}>Cần theo dõi nhiều chỉ số</Radio>
+                                <Radio value={3}>Phức tạp / sau phẫu thuật</Radio>
+                              </Space>
+                            </Radio.Group>
+                          </Form.Item>
+
+                          <Form.Item name="has_special_equip" valuePropName="checked" style={{ marginBottom: 0 }}>
+                            <Checkbox>Cần mang theo thiết bị y tế đặc biệt</Checkbox>
+                          </Form.Item>
+                        </>
+                      ),
+                    },
+                  ]}
+                />
+
+                <div className="rounded-xl bg-canvas px-4 py-3 mb-3 text-[13px]" aria-live="polite">
+                  {selectedService ? (
+                    <>
+                      <div className="font-semibold text-ink">{selectedService.service_name}</div>
+                      {summaryDate ? <div className="text-ink-soft mt-0.5">{summaryDate}</div> : null}
+                    </>
+                  ) : (
+                    <span className="text-muted">Chọn một dịch vụ để xem tóm tắt lịch hẹn.</span>
+                  )}
+                </div>
+
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  size="large"
+                  block
+                  loading={submitting}
+                  icon={<CalendarOutlined />}
+                >
+                  Gửi yêu cầu đặt lịch
+                </Button>
+              </Form>
             </div>
-          )}
-        </section>
+          </section>
+
+          {/* Right: appointments */}
+          <section className="lg:col-span-7 min-w-0" aria-labelledby="cf-list">
+            <div className="bg-white rounded-2xl border border-line overflow-hidden">
+              <div className="flex items-center justify-between gap-3 px-4 sm:px-5 pt-5 pb-4 border-b border-line">
+                <div className="min-w-0">
+                  <h2 id="cf-list" className="font-display font-semibold text-[17px] text-ink m-0">
+                    Lịch chăm sóc của bạn
+                  </h2>
+                  <p className="text-[12px] text-subtle m-0 mt-0.5">{updatedText}</p>
+                </div>
+                <Tooltip title="Làm mới">
+                  <Button
+                    type="text"
+                    icon={<ReloadOutlined />}
+                    loading={listLoading}
+                    onClick={() => void loadRequestsAndAssignments(false)}
+                    aria-label="Làm mới danh sách"
+                  />
+                </Tooltip>
+              </div>
+
+              {listError ? (
+                <div className="p-4">
+                  <Alert
+                    type="error"
+                    showIcon
+                    message="Không thể tải danh sách yêu cầu"
+                    description={listError}
+                    action={
+                      <Button size="small" onClick={() => void loadRequestsAndAssignments(false)}>
+                        Thử lại
+                      </Button>
+                    }
+                  />
+                </div>
+              ) : null}
+
+              {listLoading && requests.length === 0 ? (
+                <div className="py-14 flex flex-col items-center gap-2">
+                  <Spin />
+                  <span className="text-muted text-[13px]">Đang tải lịch của bạn...</span>
+                </div>
+              ) : requests.length === 0 ? (
+                <div className="py-14 px-6 flex flex-col items-center text-center">
+                  <span className="w-11 h-11 rounded-full bg-brand-50 text-brand-600 flex items-center justify-center mb-3">
+                    <CalendarOutlined style={{ fontSize: 20 }} />
+                  </span>
+                  <p className="text-[14px] text-ink-soft m-0 max-w-[340px]">
+                    {isMobile
+                      ? 'Bạn chưa có yêu cầu nào. Điền thông tin ở phía trên để đặt lịch chăm sóc.'
+                      : 'Bạn chưa có yêu cầu nào. Điền thông tin bên trái để đặt lịch chăm sóc.'}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {activeRequests.length > 0 ? (
+                    <div className="divide-y divide-line">{activeRequests.map(renderRequestRow)}</div>
+                  ) : (
+                    <p className="text-[13px] text-muted px-5 py-5 m-0">
+                      Không có yêu cầu nào đang xử lý.
+                    </p>
+                  )}
+                  {completedRequests.length > 0 ? (
+                    <>
+                      <div className="px-4 sm:px-5 pt-5 pb-2 border-t border-line bg-canvas/60">
+                        <h3 className="font-display font-semibold text-[13.5px] text-muted m-0">
+                          Đã hoàn thành ({completedRequests.length})
+                        </h3>
+                      </div>
+                      <div className="divide-y divide-line">{completedRequests.map(renderRequestRow)}</div>
+                    </>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </section>
+        </div>
       </main>
     </div>
   );
