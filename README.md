@@ -1,229 +1,404 @@
-# HỆ THỐNG THÔNG TIN QUẢN LÝ DỊCH VỤ CHĂM SÓC SỨC KHỎE TẠI NHÀ TÍCH HỢP AI & OR-TOOLS (CAREFLOW / HOME HEALTHCARE DISPATCH SYSTEM)
----
+# CareFlow – Hệ thống thông tin quản lý dịch vụ chăm sóc sức khỏe tại nhà tích hợp AI hỗ trợ lập lịch và điều phối nhân sự y tế
 
-## 📌 GIỚI THIỆU TỔNG QUAN
-
-Dự án phát triển Hệ thống Thông tin Quản lý và Điều phối Y tế tại nhà (*Home Healthcare Dispatch & AI Scheduling System*), giải quyết bài toán cốt lõi:
-1. **Dự báo thời lượng ca khám thực tế (AI Actual Duration Prediction):** Sử dụng mô hình học máy **Random Forest Regressor** (MAE ~4.39 phút, $R^2 = 0.943$) để thay thế định mức cố định, hạn chế tình trạng trễ dây chuyền (*cascading delay*).
-2. **Hệ thống hỗ trợ ra quyết định phân công nhân sự (Explainable DSS):** Lọc ứng viên qua **6 Ràng buộc Cứng (H1 – H6)** và xếp hạng đa mục tiêu 5 thành phần (Kỹ năng, Khung giờ hẹn, Khoảng cách di chuyển OSRM, Cân bằng tải làm việc, Tính liên tục phục vụ bệnh nhân quen).
-3. **Tối ưu hóa lập lịch toàn ngày (OR-Tools CP-SAT VRPTW):** Bộ giải tối ưu hóa toàn cục giảm thiểu tổng thời gian di chuyển theo chuỗi hành trình Tour (Base $\rightarrow$ Ca 1 $\rightarrow$ ... $\rightarrow$ Base) và cân bằng tải làm việc giữa các điều dưỡng.
-4. **Cơ chế can thiệp của con người (Human-in-the-Loop Override):** Chuẩn hóa 6 danh mục lý do điều phối viên có thể can thiệp thay đổi đề xuất của AI phục vụ kiểm toán lâm sàng.
+> Đồ án tốt nghiệp ngành Hệ thống thông tin quản lý – Lớp 65.TTQL_1
+> Sinh viên: **Nguyễn Thạch Thảo** · GVHD: ………………………
+> Phạm vi demo: dữ liệu synthetic, khu vực TP. Nha Trang.
 
 ---
 
-## 🏗️ CÔNG NGHỆ CHÍNH
+## Mục lục
 
-* **Backend:** Python 3.13 + FastAPI (Asynchronous RESTful API).
-* **Database & ORM:** PostgreSQL 16/18 + SQLAlchemy 2.0 + Psycopg 3 (`psycopg[binary]`).
-* **Machine Learning:** Scikit-learn (`RandomForestRegressor`, `HistGradientBoostingRegressor`) + Joblib.
-* **Tối ưu hóa toán học:** Google OR-Tools (CP-SAT Solver).
-* **Routing & Bản đồ:** OSRM Routing Engine (Nha Trang Land-bounds) + Leaflet interactive maps.
-* **Frontend:** React 19 + TypeScript + Vite + Tailwind CSS v4 + Lucide Icons + Ant Design.
-* **CI/CD:** GitHub Actions (Automated Regression Testing với PostgreSQL Container).
+1. [Giới thiệu](#1-giới-thiệu)
+2. [Kiến trúc hệ thống](#2-kiến-trúc-hệ-thống)
+3. [Cấu trúc thư mục](#3-cấu-trúc-thư-mục)
+4. [Yêu cầu môi trường](#4-yêu-cầu-môi-trường)
+5. [Cài đặt PostgreSQL](#5-cài-đặt-postgresql)
+6. [Cài đặt và chạy Backend (FastAPI)](#6-cài-đặt-và-chạy-backend-fastapi)
+7. [Nạp dữ liệu mẫu (seed)](#7-nạp-dữ-liệu-mẫu-seed)
+8. [Tài khoản demo](#8-tài-khoản-demo)
+9. [Cài đặt và chạy Frontend (React)](#9-cài-đặt-và-chạy-frontend-react)
+10. [Chạy kiểm thử](#10-chạy-kiểm-thử)
+11. [Tái lập thực nghiệm](#11-tái-lập-thực-nghiệm)
+12. [Các màn hình chính](#12-các-màn-hình-chính)
+13. [Kịch bản demo](#13-kịch-bản-demo)
+14. [Giới hạn đã biết](#14-giới-hạn-đã-biết)
+15. [Xử lý sự cố thường gặp](#15-xử-lý-sự-cố-thường-gặp)
 
 ---
 
-## 📁 CẤU TRÚC THƯ MỤC CHUẨN HÓA
+## 1. Giới thiệu
+
+CareFlow hỗ trợ điều phối viên tiếp nhận yêu cầu chăm sóc tại nhà, phân công nhân viên y tế và lập lịch trong ngày. Hệ thống **không** chẩn đoán, kê đơn hay ra quyết định lâm sàng; mức ưu tiên do nghiệp vụ khai báo, và điều phối viên luôn là người chốt quyết định cuối.
+
+Chuỗi đóng góp của đề tài:
+
+```
+AI Duration Prediction → Constraint-aware Scheduling → Explainable DSS / Human-in-the-loop → Global Optimization → Evaluation
+```
+
+| Thành phần | Mô tả ngắn | Mã nguồn chính |
+|---|---|---|
+| Dự báo thời lượng (ML) | Random Forest Regressor dự báo số phút của một ca, thay cho định mức cố định `services.default_duration`; khi model lỗi thì fallback theo quy tắc nghiệp vụ dựa trên định mức. | `backend/app/ai/duration_prediction.py`, `backend/scripts/train_duration_models.py` |
+| Ràng buộc cứng H1–H6 | H1 kỹ năng, H2 trạng thái active, H3 ca làm/nghỉ phép, H4 không trùng lịch, H5 đủ thời gian di chuyển, H6 trần tải trong ngày. | `backend/app/ai/scheduling.py` (`check_hard_constraints`) |
+| DSS giải trình | Điểm = 0,30·SkillFit + 0,25·TimeFit + 0,20·Distance + 0,15·Workload + 0,10·Continuity, trả kèm breakdown và câu giải thích. | `backend/app/ai/scheduling.py` (`calculate_dss_score`) |
+| Human-in-the-loop | Điều phối viên chấp nhận hoặc override đề xuất với 6 mã lý do chuẩn hóa, có lưu vết. | `backend/app/api/v1/assignments.py`, `backend/app/schemas/assignment.py` |
+| Tối ưu toàn ngày | OR-Tools CP-SAT, phân công toàn cục với cửa sổ thời gian linh hoạt, time limit có cấu hình, lưu `schedule_versions`. | `backend/app/ai/scheduling.py` (`optimize_schedule`) |
+| Định tuyến | Ma trận OSRM tính trước + cache; fallback Haversine tất định (hệ số đường 1,3; 25 km/h; +3 phút đỗ xe) chỉ khi thiếu cặp điểm. Xem mục [14](#14-giới-hạn-đã-biết). | `backend/app/ai/routing.py` |
+| Đánh giá | Stress test, Actual Duration evaluation, sensitivity DSS, robustness AI, kèm manifest tái lập. | `backend/scripts/`, `backend/artifacts/experiments/` |
+
+---
+
+## 2. Kiến trúc hệ thống
+
+Kiến trúc chính thức dùng khi bảo vệ:
+
+```
+React (Vite, cổng 3000)  ──/api/v1──►  FastAPI (cổng 8000)  ──►  PostgreSQL
+                                             │
+                                             ├─► AI: DurationPredictor (joblib)
+                                             ├─► DSS: H1–H6 + chấm điểm 5 tiêu chí
+                                             ├─► OR-Tools CP-SAT
+                                             └─► RoutingEngine (OSRM cache + Haversine fallback)
+```
+
+- Frontend gọi các endpoint `/api/v1/coordinator/*` (dispatch state, KPI, đánh giá DSS, phân công, tối ưu, giải quyết xung đột, lộ trình).
+- Mọi dữ liệu nghiệp vụ nằm trong PostgreSQL (23 bảng, tạo bằng Alembic).
+- Máy chủ Express và dữ liệu seed trong bộ nhớ của bản prototype đầu tiên đã được tách sang `frontend/legacy-prototype/`, bị loại khỏi `tsc` và **không dùng khi chạy hay demo**.
+- Bản đồ lộ trình chỉ dùng tọa độ lấy từ CSDL qua `/api/v1/coordinator/routes`.
+
+---
+
+## 3. Cấu trúc thư mục
 
 ```text
-DOAN/
-├── .github/workflows/ci.yml           # Pipeline CI/CD tự động kiểm thử trên GitHub Actions
-├── backend/                           # Mã nguồn Backend (FastAPI + AI + OR-Tools)
+home-healthcare-system/
+├── .github/workflows/ci.yml        # CI: PostgreSQL 16 + seed + toàn bộ backend/tests + verify_experiments
+├── backend/
 │   ├── app/
-│   │   ├── ai/                        # routing.py (OSRM Tour), scheduling.py (OR-Tools CP-SAT)
-│   │   ├── api/v1/                    # REST API endpoints (dss, assignments, schedule, kpis...)
-│   │   ├── core/                      # config.py, security.py
-│   │   ├── db/                        # session.py, base.py
-│   │   ├── models/                    # 23 bảng SQLAlchemy (ORM Data Model chuẩn hóa)
-│   │   └── schemas/                   # Pydantic Schemas (Request/Response models)
+│   │   ├── ai/                     # duration_prediction.py, scheduling.py, routing.py, evaluation.py
+│   │   ├── api/v1/                 # auth, customers, employees, services, availability,
+│   │   │                           # service_requests, assignments, scheduling, ai, dashboard, coordinator
+│   │   ├── core/                   # config.py (đọc .env), security.py (bcrypt + JWT)
+│   │   ├── db/                     # session.py, base.py
+│   │   ├── models/                 # 23 bảng SQLAlchemy
+│   │   └── schemas/                # Pydantic schemas
+│   ├── alembic/versions/           # migration schema
 │   ├── artifacts/
-│   │   ├── models/                    # File mô hình duration_model_v1.joblib
-│   │   └── experiments/               # File CSV kết quả 155 lần chạy thực nghiệm khoa học
-│   ├── scripts/                       # Các script độc lập: seed_database.py, verify_experiments.py...
-│   ├── tests/                         # 33 unit & regression test cases (100% Passed)
-│   └── requirements.txt               # Thư viện phụ thuộc Python
-├── frontend/                          # Giao diện người dùng Web (React 19 + Vite + Tailwind)
-│   ├── src/
-│   │   ├── components/careflow/       # 5 Màn hình cốt lõi: Recommendations, Dispatch, Routes, Reports, Overview
-│   │   ├── types/healthcare.ts        # TypeScript Type Definitions chuẩn y tế
-│   │   └── App.tsx                    # Luồng điều hướng và State Management
-│   ├── package.json                   # Thư viện phụ thuộc Node.js
-│   ├── vite.config.ts                 # Cấu hình Vite Proxy sang cổng 8000
-│   └── server.ts                      # Full-stack Development Server với Mock Data chuẩn Seed 42
-├── docs/                              # Báo cáo Word tự động đồng bộ & Tài liệu thiết kế
-│   ├── generate_word_report.py        # Script trích xuất CSV và tự động sinh Báo cáo Word
-│   └── Bao_cao_Tien_do_Dot_2_Nguyen_Thach_Thao.docx
-└── README.md                          # Hướng dẫn cài đặt và vận hành toàn bộ hệ thống
+│   │   ├── models/                 # duration_model_v1.joblib
+│   │   ├── data/                   # duration_dataset.csv, routing_cache.json
+│   │   └── experiments/            # CSV kết quả + experiment_run_manifest.json + routing_audit_summary.json
+│   ├── scripts/                    # seed, build dataset, train, stress test, robustness, verify
+│   ├── tests/                      # pytest (8 file, 44 test)
+│   ├── .env.example
+│   └── requirements.txt
+├── frontend/
+│   ├── src/App.tsx                 # điều hướng 7 màn hình điều phối + gọi API
+│   ├── src/components/portal/      # Cổng khách hàng (/portal)
+│   ├── src/components/careflow/    # Overview, Recommendations, DispatchBoard, RouteMap, CareRequests, CareTeam, Reports
+│   ├── vite.config.ts              # proxy /api → http://localhost:8000
+│   ├── legacy-prototype/           # prototype Express cũ, không thuộc kiến trúc chính
+│   └── package.json
+├── docs/
+│   ├── generate_word_report.py     # sinh báo cáo Word từ CSV
+│   ├── demo/kich_ban_demo.md       # kịch bản demo đầy đủ
+│   ├── proposals/                  # proposal, data dictionary/ERD, state transition
+│   ├── diagrams/drawio/            # ERD, activity diagram
+│   └── huong_dan/                  # hướng dẫn và góp ý của GVHD
+└── README.md
 ```
 
 ---
 
-## 🚀 HƯỚNG DẪN CÀI ĐẶT & KHỞI CHẠY HỆ THỐNG
+## 4. Yêu cầu môi trường
 
-### 1. Yêu cầu Tiên quyết
-* **Hệ điều hành:** Windows 10/11, macOS, hoặc Linux.
-* **Python:** Phiên bản `3.13.x` (khuyến nghị 3.13.3).
-* **Node.js:** Phiên bản `20.x` hoặc `22.x` (kèm npm 10+).
-* **PostgreSQL:** Phiên bản 14 trở lên (khuyến nghị PostgreSQL 16/18).
+| Thành phần | Phiên bản | Ghi chú |
+|---|---|---|
+| Python | 3.12 hoặc 3.13 | CI chạy 3.12; manifest thực nghiệm ghi phiên bản thực tế đã dùng. |
+| PostgreSQL | 14 trở lên (khuyến nghị 16) | CI dùng image `postgres:16`. |
+| Node.js | 20.x hoặc 22.x, npm 10+ | |
+| Git | bất kỳ | Cần để manifest ghi được commit SHA. |
 
----
-
-### 2. Thiết lập Cơ sở dữ liệu PostgreSQL
-
-1. Khởi động dịch vụ PostgreSQL trên máy tính của bạn (Cổng mặc định: `5432`).
-2. Mở công cụ quản trị (pgAdmin hoặc `psql`) và tạo database mới:
-   ```sql
-   CREATE DATABASE home_healthcare_db;
-   ```
-3. Tạo file cấu hình môi trường `backend/.env` (hoặc sao chép từ `backend/.env.example`):
-   ```env
-   PROJECT_NAME="Home Healthcare Management System"
-   API_V1_STR="/api/v1"
-   POSTGRES_SERVER=localhost
-   POSTGRES_PORT=5432
-   POSTGRES_USER=postgres
-   POSTGRES_PASSWORD=password
-   POSTGRES_DB=home_healthcare_db
-   SECRET_KEY=supersecretjwtkey_homehealthcare_2026
-   ```
+Hệ điều hành: Windows 10/11, macOS hoặc Linux. Các lệnh dưới đây viết cho cả PowerShell (Windows) và bash (macOS/Linux) khi có khác biệt.
 
 ---
 
-### 3. Cài đặt & Khởi động Backend (FastAPI)
+## 5. Cài đặt PostgreSQL
 
-1. Mở cửa sổ dòng lệnh tại thư mục `backend`:
-   ```powershell
-   cd "d:\New folder\DOAN\backend"
-   ```
- Kích hoạt bằng file .bat
-   Ngay tại PowerShell, chạy:
-```powershell
-   .\venv\Scripts\activate.bat
-   ```
-2. Tạo và kích hoạt môi trường ảo Python (`venv`):
- ```powershell
-  cmd /k "D:\New folder\DOAN\backend\venv\Scripts\activate.bat"
+1. Cài PostgreSQL ([tải tại đây](https://www.postgresql.org/download/)), ghi nhớ mật khẩu user `postgres`, cổng mặc định `5432`.
+2. Tạo database:
+
+   ```bash
+   psql -U postgres -h localhost -c "CREATE DATABASE home_healthcare_db;"
    ```
 
-3. Cài đặt các thư viện cần thiết:
-   ```powershell
-   pip install -r requirements.txt
-   ```
+   Hoặc trong pgAdmin: chuột phải **Databases → Create → Database**, đặt tên `home_healthcare_db`.
 
-4. **Khởi tạo dữ liệu hạt giống (Seed Database):**
-   ```powershell
-   python scripts/seed_database.py
-   ```
-   *(Script sẽ tự động tạo bảng, nạp 10 điều dưỡng Nha Trang, 20 khách hàng, 25 yêu cầu dịch vụ mẫu, đăng ký model AI v1.1.0 và ca trực)*
-
-5. **Khởi chạy máy chủ Backend API:**
-   ```powershell
-   .\venv\Scripts\python -m uvicorn app.main:app --reload --port 8000
-   ```
-   * **API Base URL:** `http://localhost:8000`
-   * **Swagger Interactive Docs:** `http://localhost:8000/docs`
-   * **ReDoc:** `http://localhost:8000/redoc`
+> Cách nhanh bằng Docker (tùy chọn):
+> ```bash
+> docker run -d --name careflow-db -p 5432:5432 \
+>   -e POSTGRES_PASSWORD=password -e POSTGRES_DB=home_healthcare_db postgres:16
+> ```
 
 ---
 
-### 4. Cài đặt & Khởi động Frontend (React 19 + Vite)
+## 6. Cài đặt và chạy Backend (FastAPI)
 
-Mở một cửa sổ dòng lệnh **mới** (Terminal 2) tại thư mục `frontend`:
-
-```powershell
-cd "d:\New folder\DOAN\frontend"
+```bash
+git clone https://github.com/thachthaok5/home-healthcare-system.git
+cd home-healthcare-system/backend
 ```
 
-1. Cài đặt thư viện dependencies:
-   ```powershell
-   npm install --legacy-peer-deps
-   ```
+**Tạo môi trường ảo**
 
-2. Khởi chạy máy chủ giao diện:
-   ```powershell
-   npm run dev
-   ```
-   *(Hoặc trên Windows PowerShell: `cmd /c npm run dev`)*
+```powershell
+# Windows (PowerShell)
+python -m venv venv
+.\venv\Scripts\Activate.ps1      # nếu bị chặn script: .\venv\Scripts\activate.bat trong cmd
+```
 
-3. Mở trình duyệt web truy cập:
-   👉 **[http://localhost:3000](http://localhost:3000)**
+```bash
+# macOS / Linux
+python3 -m venv venv
+source venv/bin/activate
+```
+
+**Cài thư viện**
+
+```bash
+pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+**Cấu hình `.env`** – sao chép `backend/.env.example` thành `backend/.env` và sửa mật khẩu:
+
+```env
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=home_healthcare_db
+DB_USER=postgres
+DB_PASSWORD=<mật khẩu postgres của bạn>
+
+ENVIRONMENT=development
+DEBUG=True
+API_V1_STR=/api/v1
+PROJECT_NAME="Home Healthcare Management System"
+
+SECRET_KEY=<chuỗi ngẫu nhiên dài>
+ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=480
+```
+
+> Có thể dùng một biến duy nhất `DATABASE_URL=postgresql+psycopg://postgres:<mk>@localhost:5432/home_healthcare_db` thay cho nhóm `DB_*`.
+
+**Tạo bảng bằng migration**
+
+```bash
+alembic upgrade head
+```
+
+**Chạy server**
+
+```bash
+python -m uvicorn app.main:app --reload --port 8000
+```
+
+| Địa chỉ | Nội dung |
+|---|---|
+| http://localhost:8000/docs | Swagger UI (thử API trực tiếp) |
+| http://localhost:8000/redoc | ReDoc |
+| http://localhost:8000/health | Kiểm tra trạng thái |
 
 ---
 
-## 🖥️ TRẢI NGHIỆM 5 MÀN HÌNH CHÍNH THEO ĐẶC TẢ ĐỒ ÁN
+## 7. Nạp dữ liệu mẫu (seed)
 
-### 1. Màn hình 1: Đề xuất AI & Giải trình DSS (`/recommendations`)
-* **Khảo sát yêu cầu:** Chọn yêu cầu khám từ hàng đợi chờ duyệt (ví dụ: `REQ-201`, `REQ-202`...).
-* **Kiểm định 6 Ràng buộc Cứng:** Xem banner kiểm chuẩn `✓ Thỏa mãn 6/6 Ràng buộc Cứng` (Kỹ năng, Khung giờ, Ca trực, Không trùng lịch, Đệm di chuyển OSRM, Trần tải 480 phút) hoặc bấm *"Xem chi tiết 6 điều kiện"*.
-* **Phân rã điểm DSS:** Xem chi tiết 5 thành phần (SkillFit, TimeFit, Distance, Workload, Continuity) và thời lượng dự báo bởi AI (`predictedDurationMin`) so sánh với chuẩn.
-* **Hành động Điều phối:**
-  * Bấm **`✓ Chấp thuận Đề xuất này`**: Hệ thống chốt lịch và tự động chuyển sang Bảng Điều phối Gantt.
-  * Bấm **`✎ Can thiệp / Đổi ứng viên (Override)`**: Mở modal chọn lý do can thiệp chuẩn hóa (Khoảng cách, Kỹ năng lâm sàng, Yêu cầu bệnh nhân, Cân bằng tải...).
+```bash
+cd backend
+python scripts/seed_database.py
+```
 
-### 2. Màn hình 2: Bảng Điều phối Dòng thời gian (`/dispatch`)
-* **Trực quan hóa Dòng thời gian:** Dải giờ 07:00 – 19:00 theo từng nhân sự y tế.
-* **Nhận diện Ca vừa phân công:** Ca khám vừa được xác nhận từ Màn hình 1 sẽ xuất hiện trên dòng thời gian với **viền xanh ngọc nhấp nháy (`ring-4 animate-pulse`)** kèm huy hiệu **`✨ Vừa xếp lịch`** và tự động mở bảng thông tin chi tiết bên phải.
-* **Màu sắc Pastel y tế:** Phân biệt rõ ràng giữa ca Đã xác nhận (Xanh ngọc), ca Chờ duyệt (Kem hổ phách) và ca Trùng lịch (Hồng phấn cảnh báo).
+Script dùng `RANDOM_SEED = 42`, **xóa sạch dữ liệu cũ** (TRUNCATE … CASCADE) rồi nạp lại:
 
-### 3. Màn hình 3: Tối ưu hóa Lập lịch Hàng ngày OR-Tools (`/reports` $\rightarrow$ Tab Deep Dive)
-* **Giải thuật CP-SAT:** Chạy bài toán *Global Staff-Assignment Optimization under Requested Service Times* với tùy chọn `allow_time_window=True`.
-* **Thanh trượt Trọng số:** Tùy biến trọng số Đa mục tiêu (Quãng đường, Cân bằng tải, Bệnh nhân quen, Phạt SLA).
-* **So sánh Trước / Sau:** Đối chiếu trực quan chỉ số giảm thời gian di chuyển, giải tỏa xung đột lịch và nút *Áp dụng Lịch tối ưu vào Gantt*.
+| Nhóm | Số lượng |
+|---|---|
+| Vai trò / quyền | 5 vai trò (ADMIN, COORDINATOR, HEALTHCARE_STAFF, CUSTOMER, MANAGER), 8 quyền |
+| Tài khoản quản trị/điều phối | 4 |
+| Nhân viên y tế | 10, có kỹ năng và ca làm 14 ngày tới (07:30–11:30, 13:30–17:30) |
+| Khách hàng | 20, tọa độ trong nội thành Nha Trang |
+| Dịch vụ / kỹ năng | 5 dịch vụ, 10 kỹ năng |
+| Mô hình AI | `duration_prediction v1.1.0` (Random Forest) trong `ai_model_versions` |
+| Yêu cầu dịch vụ | 25: 20 yêu cầu quá khứ đã hoàn tất (có `actual_duration` và rating), 5 yêu cầu **chờ xếp lịch cho ngày mai** |
 
-### 4. Màn hình 4: Bản đồ Lộ trình Tour Nha Trang (`/routes`)
-* **Bản đồ tương tác Leaflet:** Cố định tọa độ trên đất liền thuộc các phường trung tâm Nha Trang (Lộc Thọ, Tân Lập, Phước Hòa, Vĩnh Hải...).
-* **Hành trình Tour:** Hiển thị chuỗi di chuyển khép kín của từng nhân viên: $\text{Trạm xuất phát (Base)} \rightarrow \text{Điểm dừng 1} \rightarrow \text{Điểm dừng 2} \rightarrow \dots \rightarrow \text{Base}$.
+Lưu ý: ngày của dữ liệu tính theo `date.today()` lúc chạy seed. Vì vậy hãy seed lại vào hôm trước buổi demo để 5 yêu cầu chờ nằm đúng "ngày mai".
 
-### 5. Màn hình 5: Tổng quan Vận hành & Báo cáo KPI (`/overview` & `/reports`)
-* Tổng hợp 4 chỉ số KPI cốt lõi: Tỷ lệ khả thi (Feasibility Rate), Số ca chờ, Tổng thời gian di chuyển, Độ lệch chuẩn phân bổ tải ($\pm \sigma\%$).
-* Nhật ký kiểm toán can thiệp của Điều phối viên (*Override Audit Trail*).
+> **Ca làm chỉ có trong 14 ngày kể từ ngày seed** (trừ Chủ nhật). Sau 14 ngày, mọi phân công đều bị từ chối với lỗi `H3: … nằm ngoài ca làm việc đăng ký` vì không còn ca trực. Khi thấy lỗi này với mọi nhân viên, chạy lại seed. Không seed vào thứ Bảy, vì khi đó "ngày mai" là Chủ nhật (không có ca).
 
 ---
 
-## 🧪 QUY TRÌNH CHẠY KIỂM THỬ & TÁI LẬP THỰC NGHIỆM
+## 8. Tài khoản demo
 
-Hệ thống tuân thủ quy trình khoa học nghiêm ngặt: **Freeze Source $\rightarrow$ Seed Data $\rightarrow$ Chạy Thực nghiệm $\rightarrow$ Verify Assertions $\rightarrow$ Tự động sinh Báo cáo Word**.
+Mật khẩu chung cho mọi tài khoản: **`123456`** (chỉ dùng cho môi trường demo).
 
-### 1. Chạy Bộ Kiểm thử Hồi quy Toàn diện (Pytest)
-```powershell
-cd "d:\New folder\DOAN\backend"
-.\venv\Scripts\python -m pytest tests/ -v
-```
-*Kết quả:* **33/33 tests passed 100%** (Gồm `test_ai.py`, `test_api.py`, `test_constraints.py`, `test_routing.py`, `test_scheduling.py`, `test_end_to_end_flow.py`).
+| Username | Vai trò | Ghi chú |
+|---|---|---|
+| `admin` | ADMIN | Toàn quyền |
+| `coordinator1`, `coordinator2` | COORDINATOR | Tài khoản dùng trong kịch bản demo |
+| `manager` | MANAGER | Xem KPI |
+| `staff1` … `staff10` | HEALTHCARE_STAFF | Gắn với 10 nhân viên y tế |
+| `cust1` … `cust20` | CUSTOMER | Gắn với 20 khách hàng |
 
-### 2. Chạy Lại Toàn bộ Thực nghiệm Khoa học (155 Optimization Runs)
-```powershell
-cd "d:\New folder\DOAN\backend"
+Đăng nhập lấy JWT qua Swagger: `POST /api/v1/auth/login` với body `{"username": "coordinator1", "password": "123456"}`, sau đó bấm **Authorize** và dán token.
 
-# 1. Stress Test 5 mức tải (10, 25, 50, 100, 150) qua 5 hạt giống ngẫu nhiên (75 runs)
-.\venv\Scripts\python scripts/run_stress_test.py
-
-# 2. Mô phỏng Thời lượng Thực tế Actual Duration (50 runs)
-.\venv\Scripts\python scripts/run_actual_duration_simulation.py
-
-# 3. Phân tích Độ nhạy DSS Sensitivity Analysis trên 6 kịch bản trọng số (30 runs)
-.\venv\Scripts\python scripts/run_sensitivity_analysis.py
-
-# 4. Thử nghiệm Độ bền vững AI Robustness Test trên 5 phân phối nhiễu
-.\venv\Scripts\python scripts/run_ai_robustness_test.py
-```
-
-### 3. Xác thực Tính Nhất quán Dữ liệu (Strict Assertions)
-```powershell
-.\venv\Scripts\python scripts/verify_experiments.py
-```
-*(Script kiểm tra tính toàn vẹn, xác thực runtime $\le 8000$ms, overtime $= 0$, và đối chiếu tỷ lệ khả thi bằng các lệnh assert nghiêm ngặt)*.
-
-### 4. Tự động Cập nhật Báo cáo Word Tiến độ Đợt 2
-```powershell
-cd "d:\New folder\DOAN\docs"
-..\backend\venv\Scripts\python generate_word_report.py
-```
-
+> **Chế độ demo.** Giao diện React chưa có màn hình đăng nhập; Cổng khách hàng cho chọn tài khoản mô phỏng và phần lớn endpoint chưa bắt buộc token. Giao diện có nhãn "Demo · dữ liệu mô phỏng". Chỉ dùng dữ liệu tổng hợp, không dùng dữ liệu bệnh nhân thật; xem mục [14](#14-giới-hạn-đã-biết).
 
 ---
 
-## 👥 THÔNG TIN LIÊN HỆ & BẢN QUYỀN
+## 9. Cài đặt và chạy Frontend (React)
 
-* **Sinh viên:** Nguyễn Thạch Thảo | GitHub: `thachthaok5`)
-* **Kho lưu trữ GitHub:** [home-healthcare-system](https://github.com/thachthaok5/home-healthcare-system.git)
+Mở terminal thứ hai (backend vẫn đang chạy ở cổng 8000):
+
+```bash
+cd frontend
+npm ci --legacy-peer-deps     # hoặc: npm install --legacy-peer-deps
+npm run dev
+```
+
+Mở **http://localhost:3000** (giao diện Điều phối) và **http://localhost:3000/portal** (Cổng khách hàng) trên cùng một server Vite. Vite proxy chuyển mọi request `/api/*` sang `http://localhost:8000`.
+
+> `npm run dev` chạy Vite. Giao diện lấy toàn bộ dữ liệu từ FastAPI `/api/v1/coordinator/*`, nên backend phải chạy trước.
+
+Kiểm tra kiểu TypeScript: `npm run lint` · Build production: `npm run build`.
+
+---
+
+## 10. Chạy kiểm thử
+
+Kiểm thử cần PostgreSQL đã migrate và seed (mục 6–7).
+
+```bash
+cd backend
+python -m pytest tests/ -v
+```
+
+| File | Nội dung chính |
+|---|---|
+| `test_ai.py` | Schema đầu vào, giá trị dự báo hợp lệ, fallback khi model lỗi, tính nhất quán cùng input |
+| `test_api.py` | API nghiệp vụ: tạo request hợp lệ/không hợp lệ, confirm, override, ghi kết quả |
+| `test_constraints.py` | H1–H6: thiếu kỹ năng, ngoài ca, trùng lịch, không đủ thời gian di chuyển, vượt trần tải |
+| `test_routing.py` | Cache OSRM, fallback Haversine, trường hợp biên tọa độ |
+| `test_scheduling.py` | Chấm điểm DSS, gợi ý ứng viên, kiểm tra khả thi, OR-Tools toàn cục |
+| `test_end_to_end_flow.py` | Luồng khép kín: tạo request → dự báo → đề xuất → xác nhận → hoàn tất → actual duration |
+| `test_assignment_constraints.py` | Mọi đường ghi phân công (thủ công, override, kéo thả đổi giờ) bị chặn khi vi phạm H3 ngoài ca/nghỉ phép, H4 trùng lịch, H6 vượt tải, giờ kết thúc ≤ giờ bắt đầu; override không tự trùng chính ca |
+| `test_assignment_start.py` | Vòng trạng thái confirmed → bắt đầu ca (`in_progress`) → hoàn thành; chặn bắt đầu hai lần, ca chưa xác nhận; khóa địa chỉ/tọa độ theo hồ sơ |
+
+Các test chọn ngày làm việc gần nhất có ca trực (bỏ Chủ nhật) qua hàm `pick_working_date` trong `tests/conftest.py`, nên không phụ thuộc ngày chạy.
+
+| Phiên bản | Kết quả pytest |
+|---|---|
+| Tag `thesis-experiments-final` (`0d45975`) | 33/33 passed |
+| Tag `careflow-app-v1.0` (bản bảo vệ) | 44/44 passed |
+
+Bộ test case thủ công cho Cổng khách hàng và giao diện Điều phối (35 case, chạy ngày 19/12/2026: 33 đạt, không có lỗi chặn) được trình bày trong báo cáo, Chương 5.
+
+**CI (GitHub Actions)** – `.github/workflows/ci.yml` chạy trên mỗi push/PR vào `main`: dựng PostgreSQL 16 → tạo schema → seed → `pytest backend/tests/` → `verify_experiments.py`. CI ở commit freeze: [run 46022737159 – xanh](https://github.com/thachthaok5/home-healthcare-system/actions/runs/46022737159).
+
+---
+
+## 11. Tái lập thực nghiệm
+
+Toàn bộ kết quả trong báo cáo được sinh từ **một commit đã freeze**, đánh tag `thesis-experiments-final`. Không chỉnh tay CSV hoặc số liệu trong Word.
+
+Chạy toàn bộ pipeline bằng một lệnh (từ thư mục gốc repo, PostgreSQL đang chạy, cây mã nguồn sạch):
+
+```bash
+git checkout thesis-experiments-final
+bash backend/scripts/run_full_pipeline.sh
+```
+
+Script tự kiểm tra không còn thay đổi chưa commit, tạo lại schema, seed, rồi chạy lần lượt các bước 3–6 dưới đây. Không cần Internet vì ma trận OSRM đã được tính trước.
+
+| Bước | Lệnh | Đầu ra |
+|---|---|---|
+| 0. (Một lần, cần Internet) Tính trước ma trận OSRM | `python scripts/precompute_routing_matrix.py` | `artifacts/data/routing_matrix_benchmark.json.gz` |
+| 1. Sinh dataset ML | `python scripts/build_duration_dataset.py` | `artifacts/data/duration_dataset.csv` |
+| 2. Huấn luyện & so sánh model | `python scripts/train_duration_models.py` | `artifacts/models/duration_model_v1.joblib`, bảng MAE/RMSE/R² |
+| 3. Robustness AI (synthetic perturbation) | `python scripts/run_ai_robustness_test.py` | `ai_robustness_test_results.csv` |
+| 4. Stress test + Actual Duration + Sensitivity DSS + độ nhạy ngưỡng trễ 10/15/20 phút | `python scripts/run_stress_test.py` | `stress_test_*.csv`, `actual_duration_*.csv`, `dss_sensitivity_*.csv`, `delay_tolerance_sensitivity_*.csv`, `experiment_run_manifest.json`, `routing_audit_summary.json` |
+| 5. Kiểm tra nhất quán | `python scripts/verify_experiments.py` | Assert lại mean ± std, ràng buộc tải, logic trễ/overlap |
+| 6. Sinh báo cáo Word | `cd ../docs && python generate_word_report.py` | File `.docx` đọc số liệu trực tiếp từ CSV |
+
+Xem chi tiết một lần chạy: `python scripts/inspect_single_run.py --load 25 --seed 42`.
+
+Bước 1–2 không nằm trong pipeline freeze: mô hình `duration_model_v1.joblib` đã được huấn luyện trước và được giữ nguyên. Thư mục `artifacts/experiments/legacy_phase1/` chứa kết quả giai đoạn 1, không thuộc bộ kết quả đã freeze.
+
+**Phạm vi đóng băng sau freeze.** `verify_experiments.py` kiểm tra không có thay đổi nào từ commit trong manifest tới HEAD ở các phần mà pipeline thực nghiệm dùng: `backend/app/ai`, `backend/app/models`, `backend/app/db`, `backend/app/core`, `backend/scripts`, `backend/requirements.txt`, `backend/artifacts/models`, `backend/artifacts/data`. Tầng API (`backend/app/api`, `backend/app/schemas`) và frontend không được script thực nghiệm nào import, nên được phép sửa sau freeze (bổ sung kiểm tra ràng buộc dùng chung, API bắt đầu ca, khóa địa chỉ); số liệu thực nghiệm không đổi. Bản thân `verify_experiments.py` được loại khỏi phép so sánh vì danh sách trên nằm trong chính file này.
+
+**Manifest** (`backend/artifacts/experiments/experiment_run_manifest.json`) ghi: Git commit SHA, thời điểm chạy, phiên bản Python/nền tảng, seeds `[42, 101, 202, 303, 404]`, mức tải `[10, 25, 50, 100, 150]`, cấu hình OR-Tools, phiên bản model AI và thống kê nguồn định tuyến. Commit được đánh tag là commit ngay sau commit chạy pipeline; nó chỉ thêm CSV, manifest và file Word vừa sinh, không đổi mã nguồn.
+
+| Thông tin freeze | Giá trị |
+|---|---|
+| Tag | `thesis-experiments-final` |
+| Commit được đánh tag (kết quả + báo cáo Word) | `0d45975e9eb18545ca3bf706037c85ecc0422497` |
+| Commit chạy pipeline (SHA ghi trong manifest) | `82e01f3c804aeca1ba0eed28220813cec95504af` |
+| Ngày chạy | 27/11/2026 15:11 |
+| Phiên bản ứng dụng bảo vệ | Tag `careflow-app-v1.0` trên `main`. Mã ứng dụng ở `21256f7` (CI [run 50502262425](https://github.com/thachthaok5/home-healthcare-system/actions/runs/50502262425)); commit gắn tag chỉ thêm README và kịch bản demo |
+| Môi trường | Python 3.13, Linux x86_64, OR-Tools 9.15, scikit-learn 1.9.1 |
+| Nguồn định tuyến (353.659 truy vấn) | OSRM cache 99,94% · Haversine 0,00% · cùng vị trí 0,06% |
+
+---
+
+## 12. Các màn hình chính
+
+| # | Màn hình | Đường dẫn | Chức năng |
+|---|---|---|---|
+| 0 | Cổng khách hàng | `/portal` | Khách chọn tài khoản demo, chọn dịch vụ, ngày (thứ Hai–thứ Bảy) và giờ, mức ưu tiên rồi gửi yêu cầu; địa chỉ lấy theo hồ sơ đã có tọa độ, không sửa được; theo dõi trạng thái Chờ xử lý → Đã phân công → Đang thực hiện → Hoàn thành |
+| 1 | Tổng quan vận hành | `/overview` | KPI trong ngày, cảnh báo ca khẩn cấp, ca chờ xếp |
+| 2 | Đề xuất AI (DSS) | `/recommendations` | Top-k ứng viên, thời lượng AI dự báo, 6/6 ràng buộc cứng, breakdown 5 tiêu chí, chấp nhận / override |
+| 3 | Bảng điều phối | `/dispatch` | Dòng thời gian theo nhân viên 07:00–19:00, phát hiện và xử lý trùng lịch; đổi giờ/đổi nhân viên bị chặn nếu vi phạm H1–H6 |
+| 4 | Bản đồ lộ trình | `/routes` | Tour Base → các điểm → Base của từng nhân viên trên Leaflet |
+| 5 | Yêu cầu chăm sóc | `/requests` | Danh sách yêu cầu, tạo yêu cầu mới |
+| 6 | Đội ngũ y tế | `/team` | Nhân viên, kỹ năng, tải trong ngày |
+| 7 | Báo cáo & kiểm toán | `/reports` | Tối ưu OR-Tools (so sánh trước/sau), nhật ký override |
+
+Ảnh chụp màn hình: `docs/screenshots/` <!-- TODO: chụp lại tại commit freeze, đặt tên 01-overview.png … 07-reports.png -->
+
+---
+
+## 13. Kịch bản demo
+
+Kịch bản một luồng (Khách gửi yêu cầu trên Cổng khách hàng → AI dự báo thời lượng → ràng buộc cứng → DSS Top-K → Điều phối viên override/xác nhận → OR-Tools → Dispatch Board/Map → nhân viên hoàn thành ca → Actual Duration → Dashboard KPI), kèm dữ liệu nhập, kết quả mong đợi và phương án dự phòng: **[docs/demo/kich_ban_demo.md](docs/demo/kich_ban_demo.md)**.
+
+---
+
+## 14. Giới hạn đã biết
+
+- **Dữ liệu synthetic.** Toàn bộ khách hàng, nhân viên và thời lượng là dữ liệu giả lập có seed; kết quả không suy rộng sang vận hành y tế thực tế.
+- **Định tuyến.** Mô hình là *OSRM cache + deterministic Haversine fallback*. Trong bộ kết quả đã freeze, 99,94% truy vấn lấy từ ma trận OSRM tính trước (profile driving, máy chủ OSRM công khai) và 0% rơi về Haversine. Đây là thời gian lái xe ô tô theo OSRM, chưa tính kẹt xe và chưa phải thời gian đi xe máy thực tế.
+- **Ngưỡng trễ 15 phút** dùng khi đánh giá Actual Duration là *ngưỡng dung sai được giả định trong kịch bản thực nghiệm* (tham số mô phỏng), không phải chuẩn y khoa.
+- **Runtime OR-Tools** đo trên cấu hình máy và time limit của thực nghiệm; chưa đủ để khẳng định đáp ứng vận hành thực tế.
+- **Xác thực và phân quyền (chế độ demo).** Có JWT + bcrypt (`POST /auth/login`) và hàm phân quyền `require_roles`, nhưng chưa gắn vào các API nghiệp vụ: `GET /customers`, `/service-requests`, `/assignments` và các API ghi phân công, bắt đầu ca, ghi kết quả đều gọi được không cần token. Cổng khách hàng cho chọn tài khoản mô phỏng thay vì đăng nhập. Hệ thống chỉ dùng dữ liệu tổng hợp; triển khai thật phải bật xác thực trước khi dùng dữ liệu bệnh nhân.
+- **Ràng buộc cứng khi sửa tay.** DSS, OR-Tools và các API ghi phân công (`/assignments/manual`, `/assignments/{id}/override`, `/coordinator/assign`, `/coordinator/resolve-conflict`) dùng chung `SchedulingEngine.check_hard_constraints`. Riêng `/coordinator/optimize/apply` xác nhận lịch OR-Tools mà không kiểm tra lại, nên nếu có phân công tay chen vào giữa lúc tối ưu và lúc áp dụng thì có thể trùng.
+- **Tạo yêu cầu** được lưu vào CSDL qua Cổng khách hàng (`/portal` → `POST /api/v1/service-requests`). Form "Tạo yêu cầu" trong giao diện điều phối (`/requests`) chưa lưu xuống CSDL.
+- **Bắt đầu ca và ghi kết quả** thực hiện qua API `POST /api/v1/assignments/{id}/start` và `POST /api/v1/assignments/{id}/result` (chưa có ứng dụng cho nhân viên). API bắt đầu ca chưa kiểm tra người gọi và chưa so với giờ hẹn.
+- **Trạng thái "Đang thực hiện"** do backend ghi (`in_progress`) khi nhân viên bắt đầu ca. Nếu đã tới giờ hẹn mà chưa bắt đầu, Cổng chỉ hiện "Dự kiến đang thực hiện".
+- **Địa chỉ chăm sóc.** Mỗi khách hàng một địa chỉ hồ sơ đã có tọa độ; bộ lập lịch tính khoảng cách theo tọa độ hồ sơ, nên Cổng khóa địa chỉ và API ghi đè `address/latitude/longitude` theo hồ sơ. Chưa hỗ trợ nhiều địa chỉ hoặc geocode địa chỉ mới. Mã phường vẫn lấy theo dữ liệu gửi lên.
+- **Chủ nhật.** Nhân viên seed không có ca Chủ nhật; Cổng khóa Chủ nhật trên lịch, nhưng API `POST /service-requests` vẫn nhận ngày Chủ nhật.
+
+---
+
+## 15. Xử lý sự cố thường gặp
+
+| Hiện tượng | Cách xử lý |
+|---|---|
+| `connection refused` tới PostgreSQL | Kiểm tra dịch vụ PostgreSQL đang chạy, đúng cổng và mật khẩu trong `backend/.env`. |
+| `password authentication failed` | Sửa `DB_PASSWORD` trong `.env` (mặc định trong code không phải mật khẩu của bạn). |
+| `relation ... does not exist` | Chưa migrate: chạy `alembic upgrade head` trong thư mục `backend`. |
+| Mọi ứng viên bị loại với lỗi `H3: … ngoài ca làm việc đăng ký` | Seed đã quá 14 ngày hoặc ngày đang xét là Chủ nhật: chạy lại `seed_database.py`. |
+| Màn hình Đề xuất AI trống | Chưa seed, hoặc seed từ hôm trước nên 5 yêu cầu chờ không còn ở ngày mai: chạy lại `seed_database.py`. |
+| `npm install` báo xung đột peer dependency | Dùng `--legacy-peer-deps`. |
+| Tiếng Việt lỗi font trên console Windows | Chạy `chcp 65001` trước khi chạy script. |
+| Frontend báo lỗi gọi `/api/v1/...` | Backend chưa chạy ở cổng 8000. |
+
+---
+
+**Liên hệ:** Nguyễn Thạch Thảo · GitHub [`thachthaok5`](https://github.com/thachthaok5) · Repository: [home-healthcare-system](https://github.com/thachthaok5/home-healthcare-system)
