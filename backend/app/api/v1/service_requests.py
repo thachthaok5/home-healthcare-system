@@ -1,3 +1,4 @@
+from datetime import timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -7,6 +8,7 @@ from app.api.deps import get_db
 from app.models import ServiceRequest, Customer, Service, AIPrediction, AIModelVersion
 from app.schemas.service_request import ServiceRequestCreate, ServiceRequestOut
 
+VN_TZ = timezone(timedelta(hours=7))
 router = APIRouter(prefix="/service-requests", tags=["Service Requests"])
 
 
@@ -66,6 +68,16 @@ def create_service_request(req_in: ServiceRequestCreate, db: Session = Depends(g
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Thời gian bắt đầu mong muốn phải trước thời gian kết thúc"
+        )
+    start_vn = (
+        req_in.preferred_start.astimezone(VN_TZ)
+        if req_in.preferred_start.tzinfo is not None
+        else req_in.preferred_start.replace(tzinfo=VN_TZ)
+    )
+    if start_vn.weekday() == 6:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Hệ thống không nhận đặt lịch vào Chủ nhật (nhân viên nghỉ cuối tuần)"
         )
     
     # 2. Kiểm tra tồn tại Khách hàng và Dịch vụ

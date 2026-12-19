@@ -3,6 +3,7 @@ Kiểm thử API POST /api/v1/assignments/{assignment_id}/start và quy tắc kh
 khi tạo Service Request (POST /api/v1/service-requests).
 """
 
+from datetime import datetime, timedelta
 from typing import List
 
 import pytest
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.main import app
 from app.models import AIPrediction, Assignment, Customer, ServiceRequest, ServiceResult
-from tests.conftest import pick_working_date, vn_dt
+from tests.conftest import VN_TZ, pick_working_date, vn_dt
 
 client = TestClient(app)
 
@@ -188,3 +189,28 @@ def test_create_service_request_locks_address_to_customer_profile(db_session: Se
         assert float(stored.longitude) == pytest.approx(float(cust.longitude))
     finally:
         _cleanup(db_session, [], req_ids)
+
+
+def test_create_service_request_rejects_sunday_returns_400():
+    today_vn = datetime.now(VN_TZ).date()
+    days_until_sunday = (6 - today_vn.weekday()) % 7
+    if days_until_sunday == 0:
+        days_until_sunday = 7
+    sunday = today_vn + timedelta(days=days_until_sunday)
+
+    res = client.post(
+        "/api/v1/service-requests",
+        json={
+            "customer_id": 1,
+            "service_id": 1,
+            "preferred_start": vn_dt(sunday, 8, 0).isoformat(),
+            "preferred_end": vn_dt(sunday, 10, 0).isoformat(),
+            "address": "12 Lê Thánh Tôn, Lộc Thọ, Nha Trang",
+            "district_code": "LOC_THO",
+            "complexity_level": 1,
+            "has_special_equip": False,
+            "priority": 2,
+        },
+    )
+    assert res.status_code == 400
+    assert "Chủ nhật" in res.json()["detail"]
