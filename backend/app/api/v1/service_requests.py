@@ -76,13 +76,12 @@ def create_service_request(req_in: ServiceRequestCreate, db: Session = Depends(g
     if not srv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy dịch vụ")
 
-    # 3. Tạo Service Request (khóa address/lat/lon theo hồ sơ nếu khách hàng đã có tọa độ)
-    req_data = req_in.model_dump()
+    # 3. Tạo Service Request (khóa address/latitude/longitude theo hồ sơ nếu khách hàng đã có tọa độ)
+    sr = ServiceRequest(**req_in.model_dump())
     if cust.lat is not None and cust.lon is not None:
-        req_data["address"] = cust.address
-        req_data["lat"] = cust.lat
-        req_data["lon"] = cust.lon
-    sr = ServiceRequest(**req_data)
+        sr.address = cust.address
+        sr.latitude = cust.latitude
+        sr.longitude = cust.longitude
     db.add(sr)
     db.flush()
 

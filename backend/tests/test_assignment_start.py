@@ -179,5 +179,12 @@ def test_create_service_request_locks_address_to_customer_profile(db_session: Se
         assert data["address"] == cust.address
         assert float(data["lat"]) == pytest.approx(float(cust.lat))
         assert float(data["lon"]) == pytest.approx(float(cust.lon))
+
+        db_session.expire_all()
+        stored = db_session.get(ServiceRequest, data["request_id"])
+        assert stored is not None
+        assert stored.address == cust.address
+        assert float(stored.latitude) == pytest.approx(float(cust.latitude))
+        assert float(stored.longitude) == pytest.approx(float(cust.longitude))
     finally:
         _cleanup(db_session, [], req_ids)

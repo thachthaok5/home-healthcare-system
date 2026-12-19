@@ -589,9 +589,11 @@ export const CustomerPortal: React.FC = () => {
   const resetFormForCustomer = useCallback(
     (cust: PortalCustomer) => {
       const inferredWard = inferWardFromAddress(cust.address) || NHA_TRANG_WARDS[0].code;
+      const tomorrow = dayjs().add(1, 'day');
+      const defaultDate = tomorrow.day() === 0 ? tomorrow.add(1, 'day') : tomorrow;
       form.setFieldsValue({
         service_id: undefined,
-        preferred_date: dayjs().add(1, 'day'),
+        preferred_date: defaultDate,
         start_time: dayjs().hour(8).minute(0).second(0),
         end_time: dayjs().hour(10).minute(0).second(0),
         address: cust.address || '',
@@ -1042,6 +1044,14 @@ export const CustomerPortal: React.FC = () => {
                 form={form}
                 layout="vertical"
                 onFinish={handleSubmitRequest}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const target = e.target as HTMLElement | null;
+                    if (!target || target.getAttribute('type') !== 'submit') {
+                      e.preventDefault();
+                    }
+                  }
+                }}
                 onFinishFailed={({ errorFields }) => {
                   // Lỗi ở giờ tuỳ chọn đang bị ẩn thì mở ra để người dùng thấy
                   if (errorFields.some((f) => f.name[0] === 'start_time' || f.name[0] === 'end_time')) {
@@ -1065,6 +1075,11 @@ export const CustomerPortal: React.FC = () => {
                   name="preferred_date"
                   rules={[{ required: true, message: 'Vui lòng chọn ngày mong muốn.' }]}
                   className="!mb-2"
+                  extra={
+                    <span className="text-[12px] text-muted">
+                      Nhận lịch từ thứ Hai đến thứ Bảy.
+                    </span>
+                  }
                 >
                   <DatePicker
                     style={{ width: '100%' }}
@@ -1073,7 +1088,9 @@ export const CustomerPortal: React.FC = () => {
                     placeholder="Chọn ngày"
                     aria-label="Ngày mong muốn"
                     allowClear={false}
-                    disabledDate={(current) => Boolean(current && current < dayjs().startOf('day'))}
+                    disabledDate={(current) =>
+                      Boolean(current && (current < dayjs().startOf('day') || current.day() === 0))
+                    }
                   />
                 </Form.Item>
 
