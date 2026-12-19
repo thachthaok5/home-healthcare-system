@@ -719,6 +719,8 @@ class ResolveConflictIn(BaseModel):
 
 @router.post("/resolve-conflict")
 def resolve_conflict(body: ResolveConflictIn, db: Session = Depends(get_db)):
+    from app.api.constraints import ensure_hard_constraints
+
     aid = _parse_entity_id(body.assignment_id)
     assign = db.get(Assignment, aid)
     if not assign:
@@ -729,10 +731,20 @@ def resolve_conflict(body: ResolveConflictIn, db: Session = Depends(get_db)):
         hh, mm = [int(x) for x in hm.split(":")[:2]]
         return datetime(day.year, day.month, day.day, hh, mm, tzinfo=VN_TZ)
 
-    assign.scheduled_start = parse_hm(body.new_start_time)
-    assign.scheduled_end = parse_hm(body.new_end_time)
-    if body.new_staff_id:
-        assign.employee_id = _parse_entity_id(body.new_staff_id)
+    new_start = parse_hm(body.new_start_time)
+    new_end = parse_hm(body.new_end_time)
+    target_emp_id = _parse_entity_id(body.new_staff_id) if body.new_staff_id else assign.employee_id
+    emp = db.get(Employee, target_emp_id)
+    if not emp:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
+
+    new_start, new_end = ensure_hard_constraints(
+        db, emp, assign.request, new_start, new_end, exclude_assignment=assign
+    )
+
+    assign.scheduled_start = new_start
+    assign.scheduled_end = new_end
+    assign.employee_id = emp.employee_id
     db.commit()
     return _build_state(db, day)
 

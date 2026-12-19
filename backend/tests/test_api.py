@@ -3,8 +3,35 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from sqlalchemy import select
 from sqlalchemy.orm import Session
-from app.models import Assignment, ServiceResult, ServiceRequest, AIPrediction
+from app.models import Assignment, ServiceResult, ServiceRequest, AIPrediction, EmployeeAvailability
+
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def _pick_working_morning_start(db: Session) -> datetime:
+    """Chọn 08:00 sáng (+07:00) của một ngày làm việc (không phải Chủ nhật) có trong EmployeeAvailability."""
+    today_vn = datetime.now(VN_TZ).date()
+    candidate = today_vn + timedelta(days=1)
+    for _ in range(14):
+        if candidate.weekday() != 6:
+            has_avail = db.execute(
+                select(EmployeeAvailability.availability_id).where(
+                    EmployeeAvailability.date == candidate,
+                    EmployeeAvailability.availability_type == "working",
+                )
+            ).first()
+            if has_avail:
+                return datetime(candidate.year, candidate.month, candidate.day, 8, 0, tzinfo=VN_TZ)
+        candidate += timedelta(days=1)
+    fallback = db.execute(
+        select(EmployeeAvailability.date)
+        .where(EmployeeAvailability.availability_type == "working")
+        .order_by(EmployeeAvailability.date.desc())
+    ).scalars().first()
+    d = fallback if fallback else candidate
+    return datetime(d.year, d.month, d.day, 8, 0, tzinfo=VN_TZ)
 
 client = TestClient(app)
 
@@ -84,8 +111,8 @@ def test_end_to_end_request_assignment_result_flow(db_session):
         token = login_res.json()["access_token"]
         headers = {"Authorization": f"Bearer {token}"}
 
-        # 2. Tạo Service Request vào thời gian xa (30 ngày sau) để tránh xung đột
-        now = datetime.now(timezone.utc) + timedelta(days=30)
+        # 2. Tạo Service Request vào ca sáng ngày làm việc (không phải Chủ nhật)
+        now = _pick_working_morning_start(db_session)
         req_payload = {
             "customer_id": 1,
             "service_id": 1,  # Chăm sóc vết thương
@@ -185,7 +212,7 @@ def test_human_in_the_loop_override_api(db_session: Session):
     Kiểm thử API điều phối viên can thiệp ghi đè (Human-in-the-loop Override)
     kèm lưu vết lý do chuẩn hóa và ghi chú nghiệp vụ.
     """
-    now = datetime.now(timezone.utc) + timedelta(days=2)
+    now = _pick_working_morning_start(db_session)
     req_id = None
     assign_id = None
     try:

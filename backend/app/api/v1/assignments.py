@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.constraints import ensure_hard_constraints
 from app.api.deps import get_db
 from app.models import (
     Assignment, ServiceRequest, Employee, ServiceResult,
@@ -84,40 +85,9 @@ def create_manual_assignment(
     if not emp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy nhân viên")
     
-    # Ràng buộc cứng: Nhân viên phải active
-    if emp.status != "active":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Nhân viên hiện không ở trạng thái hoạt động")
-
-    # Ràng buộc cứng: Kiểm tra kỹ năng bắt buộc
-    req_skills = db.execute(
-        select(ServiceRequiredSkill).where(
-            ServiceRequiredSkill.service_id == sr.service_id,
-            ServiceRequiredSkill.is_mandatory == True
-        )
-    ).scalars().all()
-
-    emp_skill_map = {es.skill_id: es.level for es in emp.employee_skills}
-    for rs in req_skills:
-        if rs.skill_id not in emp_skill_map or emp_skill_map[rs.skill_id] < rs.min_level:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Nhân viên thiếu kỹ năng bắt buộc ID {rs.skill_id} hoặc cấp độ < {rs.min_level}"
-            )
-
-    # Ràng buộc cứng: Kiểm tra trùng lịch (No Schedule Overlap)
-    overlap_assign = db.execute(
-        select(Assignment).where(
-            Assignment.employee_id == emp.employee_id,
-            Assignment.assignment_status.in_(["proposed", "confirmed"]),
-            Assignment.scheduled_start < assign_in.scheduled_end,
-            assign_in.scheduled_start < Assignment.scheduled_end
-        )
-    ).scalars().first()
-    if overlap_assign:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Nhân viên {emp.full_name} đã có ca phân công trùng giờ (Assignment ID {overlap_assign.assignment_id})"
-        )
+    scheduled_start, scheduled_end = ensure_hard_constraints(
+        db, emp, sr, assign_in.scheduled_start, assign_in.scheduled_end
+    )
 
     # 2. Tìm prediction_id liên kết nếu có
     pred = db.execute(
@@ -128,8 +98,8 @@ def create_manual_assignment(
         request_id=sr.request_id,
         employee_id=emp.employee_id,
         prediction_id=pred.prediction_id if pred else None,
-        scheduled_start=assign_in.scheduled_start,
-        scheduled_end=assign_in.scheduled_end,
+        scheduled_start=scheduled_start,
+        scheduled_end=scheduled_end,
         assignment_status="proposed",
         recommendation_score=Decimal("1.0000"),
         explanation=assign_in.explanation
@@ -224,48 +194,14 @@ def override_assignment(
     new_start = override_in.scheduled_start or assign.scheduled_start
     new_end = override_in.scheduled_end or assign.scheduled_end
 
-    if new_end <= new_start:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Thời gian kết thúc phải sau thời gian bắt đầu")
-
     # Kiểm tra nhân viên mục tiêu
     emp = db.get(Employee, target_emp_id)
     if not emp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy nhân viên được chỉ định")
 
-    if emp.status != "active":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Nhân viên {emp.full_name} hiện không ở trạng thái hoạt động")
-
-    # Kiểm tra kỹ năng bắt buộc của nhân viên mới
-    if sr:
-        req_skills = db.execute(
-            select(ServiceRequiredSkill).where(
-                ServiceRequiredSkill.service_id == sr.service_id,
-                ServiceRequiredSkill.is_mandatory == True
-            )
-        ).scalars().all()
-        emp_skill_map = {es.skill_id: es.level for es in emp.employee_skills}
-        for rs in req_skills:
-            if rs.skill_id not in emp_skill_map or emp_skill_map[rs.skill_id] < rs.min_level:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Nhân viên {emp.full_name} thiếu kỹ năng bắt buộc ID {rs.skill_id} hoặc cấp độ < {rs.min_level}"
-                )
-
-    # Kiểm tra trùng lịch với các ca khác của nhân viên mới (loại trừ chính assignment này)
-    overlap = db.execute(
-        select(Assignment).where(
-            Assignment.employee_id == emp.employee_id,
-            Assignment.assignment_id != assign.assignment_id,
-            Assignment.assignment_status.in_(["proposed", "confirmed"]),
-            Assignment.scheduled_start < new_end,
-            new_start < Assignment.scheduled_end
-        )
-    ).scalars().first()
-    if overlap:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Nhân viên {emp.full_name} đã có ca phân công trùng giờ (Assignment ID {overlap.assignment_id})"
-        )
+    new_start, new_end = ensure_hard_constraints(
+        db, emp, sr, new_start, new_end, exclude_assignment=assign
+    )
 
     # Cập nhật thông tin phân công
     assign.employee_id = emp.employee_id

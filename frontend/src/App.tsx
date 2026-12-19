@@ -442,6 +442,13 @@ export function App() {
         setAssignments(data.assignments);
         setUnassignedRequests(data.unassignedRequests);
         showToast(`Đã xử lý xung đột lịch trình cho ${assignmentId} (${newStartTime}–${newEndTime}).`);
+      } else {
+        const errData = await res.json().catch(() => null);
+        const detail =
+          errData && typeof errData === 'object' && 'detail' in errData && errData.detail
+            ? String(errData.detail)
+            : `Lỗi ${res.status}`;
+        showToast(`Không thể đổi lịch: ${detail}`);
       }
     } catch (err) {
       console.error('Error resolving conflict:', err);

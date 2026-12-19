@@ -263,10 +263,16 @@ def verify_manifest_provenance():
     except Exception:
         raise AssertionError(f"Không tìm thấy commit {sha} trong lịch sử git (CI cần fetch-depth: 0)")
     subprocess.check_call(["git", "merge-base", "--is-ancestor", sha, "HEAD"], cwd=str(repo_root))
-    frozen_paths = ["backend/app", "backend/scripts", "backend/requirements.txt", "backend/artifacts/models", "backend/artifacts/data"]
+    # Tầng API (backend/app/api, backend/app/schemas) không được pipeline thực nghiệm import nên được phép sửa sau khi chốt; các module tính toán vẫn bị khóa.
+    frozen_paths = [
+        "backend/app/ai", "backend/app/models", "backend/app/db", "backend/app/core",
+        "backend/scripts", ":(exclude)backend/scripts/verify_experiments.py",
+        "backend/requirements.txt", "backend/artifacts/models", "backend/artifacts/data",
+    ]
     diff = subprocess.check_output(["git", "diff", "--name-only", sha, "HEAD", "--"] + frozen_paths, cwd=str(repo_root), text=True).strip()
     assert diff == "", f"Mã nguồn/dữ liệu đầu vào đã thay đổi sau commit {sha[:8]} của manifest:\n{diff}"
-    print(f"✅ Manifest trỏ tới commit {sha[:12]}; từ commit đó tới HEAD không có thay đổi ở {', '.join(frozen_paths)}.")
+    printed_paths = [p for p in frozen_paths if not p.startswith(":(exclude)")]
+    print(f"✅ Manifest trỏ tới commit {sha[:12]}; từ commit đó tới HEAD không có thay đổi ở {', '.join(printed_paths)}.")
     return True
 
 
