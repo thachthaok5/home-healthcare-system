@@ -309,7 +309,10 @@ const STATUS_STYLE: Record<number, { bg: string; fg: string }> = {
 };
 
 const StatusPill: React.FC<{ mapped: MappedRequestStatus }> = ({ mapped }) => {
-  const style = STATUS_STYLE[mapped.stepIndex] ?? STATUS_STYLE[0];
+  const style =
+    mapped.tone === 'neutral'
+      ? STATUS_STYLE[0]
+      : STATUS_STYLE[mapped.stepIndex] ?? STATUS_STYLE[0];
   const pill = (
     <span
       className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-[3px] text-[12px] font-semibold whitespace-nowrap"
@@ -322,7 +325,9 @@ const StatusPill: React.FC<{ mapped: MappedRequestStatus }> = ({ mapped }) => {
     </span>
   );
   return mapped.inferredInProgress ? (
-    <Tooltip title="Theo giờ hẹn của nhân viên">{pill}</Tooltip>
+    <Tooltip title="Theo lịch hẹn, nhân viên dự kiến đang chăm sóc. Trạng thái sẽ chuyển 'Đang thực hiện' khi nhân viên bắt đầu ca.">
+      {pill}
+    </Tooltip>
   ) : (
     pill
   );
@@ -488,7 +493,6 @@ export const CustomerPortal: React.FC = () => {
   const watchedServiceId = Form.useWatch('service_id', form);
   const watchedStartTime = Form.useWatch('start_time', form);
   const watchedEndTime = Form.useWatch('end_time', form);
-  const watchedAddress = Form.useWatch('address', form);
   const watchedDate = Form.useWatch('preferred_date', form);
   const watchedPriority = Form.useWatch('priority', form);
   const isMobile = useIsMobile();
@@ -540,10 +544,13 @@ export const CustomerPortal: React.FC = () => {
     return null;
   }, [selectedService, watchedStartTime, watchedEndTime]);
 
-  const addressModifiedFromProfile = useMemo(() => {
-    if (!activeCustomer || !watchedAddress) return false;
-    return watchedAddress.trim() !== (activeCustomer.address || '').trim();
-  }, [activeCustomer, watchedAddress]);
+  const hasProfileLocation = Boolean(
+    activeCustomer &&
+      activeCustomer.lat !== null &&
+      activeCustomer.lat !== undefined &&
+      activeCustomer.lon !== null &&
+      activeCustomer.lon !== undefined
+  );
 
   // Load demo customers & services
   const loadInitialCatalogs = useCallback(async () => {
@@ -700,7 +707,7 @@ export const CustomerPortal: React.FC = () => {
   };
 
   const handleSubmitRequest = async (values: RequestFormValues) => {
-    if (!activeCustomer) return;
+    if (!activeCustomer || !hasProfileLocation) return;
     setSubmitting(true);
     setSubmitError(null);
 
@@ -714,7 +721,7 @@ export const CustomerPortal: React.FC = () => {
         service_id: values.service_id,
         preferred_start: startIso,
         preferred_end: endIso,
-        address: values.address.trim(),
+        address: activeCustomer.address,
         lat: activeCustomer.lat,
         lon: activeCustomer.lon,
         district_code: values.district_code,
@@ -757,6 +764,9 @@ export const CustomerPortal: React.FC = () => {
           <h1 className="font-display font-semibold text-[26px] leading-tight text-ink mt-8 mb-2">
             Chọn tài khoản để tiếp tục
           </h1>
+          <p className="text-[13px] text-muted m-0 mb-2">
+            Chế độ demo: chọn tài khoản khách hàng mô phỏng, chưa có đăng nhập xác thực. Toàn bộ dữ liệu là dữ liệu tổng hợp, không phải dữ liệu bệnh nhân thật.
+          </p>
           <p className="text-[14px] text-muted m-0 mb-6">
             Đặt lịch chăm sóc tại nhà và theo dõi từng yêu cầu của bạn.
           </p>
@@ -963,7 +973,12 @@ export const CustomerPortal: React.FC = () => {
 
       <header className="bg-white/90 backdrop-blur border-b border-line sticky top-0 z-20">
         <div className="cf-wrap h-14 flex items-center justify-between gap-3">
-          <Wordmark />
+          <div className="flex items-center gap-2.5">
+            <Wordmark />
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-brand-50 text-brand-700 border border-brand-200">
+              Demo
+            </span>
+          </div>
           <div className="flex items-center gap-2 min-w-0">
             <Avatar name={activeCustomer.full_name} size={30} />
             <span className="hidden sm:block text-[13.5px] font-semibold text-ink truncate max-w-[200px]">
@@ -1184,6 +1199,14 @@ export const CustomerPortal: React.FC = () => {
                 <div className="grid grid-cols-1 min-[1200px]:grid-cols-[minmax(0,1fr)_400px] gap-x-8">
                 <div className="min-w-0">
                 <SectionHeading index={3} title="Địa chỉ chăm sóc" />
+                {!hasProfileLocation ? (
+                  <Alert
+                    type="error"
+                    showIcon
+                    message="Hồ sơ chưa có vị trí, chưa thể đặt lịch. Vui lòng liên hệ tổng đài."
+                    className="!mb-3"
+                  />
+                ) : null}
                 <div className="grid grid-cols-1 min-[769px]:grid-cols-[3fr_2fr] gap-x-3">
                   <Form.Item
                     name="address"
@@ -1192,14 +1215,12 @@ export const CustomerPortal: React.FC = () => {
                       { whitespace: true, message: 'Địa chỉ không được để trống.' },
                     ]}
                     extra={
-                      addressModifiedFromProfile ? (
-                        <span className="text-[12px] text-muted">
-                          Vị trí trên bản đồ vẫn lấy theo hồ sơ (dữ liệu demo).
-                        </span>
-                      ) : null
+                      <span className="text-[12px] text-muted">
+                        Địa chỉ lấy theo hồ sơ đã xác định vị trí. Muốn chăm sóc ở địa chỉ khác, vui lòng liên hệ tổng đài để cập nhật hồ sơ.
+                      </span>
                     }
                   >
-                    <Input placeholder="Số nhà, tên đường" aria-label="Số nhà, tên đường" />
+                    <Input readOnly placeholder="Số nhà, tên đường" aria-label="Số nhà, tên đường" />
                   </Form.Item>
 
                   <Form.Item
@@ -1207,6 +1228,7 @@ export const CustomerPortal: React.FC = () => {
                     rules={[{ required: true, message: 'Vui lòng chọn phường.' }]}
                   >
                     <Select
+                      disabled
                       aria-label="Phường (TP. Nha Trang)"
                       placeholder="Phường"
                       options={NHA_TRANG_WARDS.map((w) => ({
@@ -1316,6 +1338,7 @@ export const CustomerPortal: React.FC = () => {
                     block={isMobile}
                     className="shrink-0"
                     loading={submitting}
+                    disabled={!hasProfileLocation}
                     icon={<CalendarOutlined />}
                   >
                     Gửi yêu cầu đặt lịch

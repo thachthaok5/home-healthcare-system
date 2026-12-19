@@ -16,7 +16,9 @@ export interface MappedRequestStatus {
  * Ánh xạ trạng thái backend -> bước tiến trình 4 bước trên Cổng khách hàng:
  *   Bước 0 (1): Chờ xử lý (pending)
  *   Bước 1 (2): Đã lên lịch / Đã phân công (scheduled, proposed, assigned, confirmed)
- *   Bước 2 (3): Đang thực hiện (in_progress, hoặc suy ra khi assigned/confirmed đang trong giờ hẹn)
+ *               - Nếu assigned/confirmed và giờ hiện tại nằm trong [scheduled_start, scheduled_end]:
+ *                 vẫn GIỮ ở bước 1 (Đã phân công), nhãn badge "Dự kiến đang thực hiện", inferredInProgress: true, tone "neutral".
+ *   Bước 2 (3): Đang thực hiện (chỉ khi backend trả in_progress)
  *   Bước 3 (4): Hoàn thành (completed)
  *   Giá trị lạ khác: giữ nguyên văn, đặt ở bước 0 (1).
  */
@@ -46,16 +48,16 @@ export function mapRequestStatusToStep(
   }
 
   if (normalized === 'assigned' || normalized === 'confirmed') {
-    // Suy ra "Đang thực hiện" phía client nếu thời điểm hiện tại nằm trong [scheduled_start, scheduled_end]
+    // Theo lịch hẹn, nhân viên dự kiến đang chăm sóc -> giữ bước 2 (index 1) với nhãn "Dự kiến đang thực hiện"
     if (assignment?.scheduled_start && assignment?.scheduled_end) {
       const startMs = dayjs(assignment.scheduled_start).valueOf();
       const endMs = dayjs(assignment.scheduled_end).valueOf();
       if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && nowMs >= startMs && nowMs <= endMs) {
         return {
-          stepIndex: 2,
-          label: 'Đang thực hiện',
+          stepIndex: 1,
+          label: 'Dự kiến đang thực hiện',
           inferredInProgress: true,
-          tone: 'brand',
+          tone: 'neutral',
         };
       }
     }

@@ -56,6 +56,11 @@ def list_service_requests(
 
 @router.post("", response_model=ServiceRequestOut, status_code=status.HTTP_201_CREATED, summary="Tiếp nhận yêu cầu chăm sóc mới")
 def create_service_request(req_in: ServiceRequestCreate, db: Session = Depends(get_db)):
+    """
+    Tiếp nhận yêu cầu chăm sóc mới và tự động dự báo thời lượng bằng AI.
+    Nếu khách hàng đã có tọa độ (lat, lon) trong hồ sơ, hệ thống ghi đè address, lat, lon
+    bằng giá trị hồ sơ để đảm bảo địa chỉ hiển thị khớp với tọa độ tính khoảng cách.
+    """
     # 1. Thẩm định tính hợp lệ thời gian
     if req_in.preferred_start >= req_in.preferred_end:
         raise HTTPException(
@@ -71,8 +76,13 @@ def create_service_request(req_in: ServiceRequestCreate, db: Session = Depends(g
     if not srv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy dịch vụ")
 
-    # 3. Tạo Service Request
-    sr = ServiceRequest(**req_in.model_dump())
+    # 3. Tạo Service Request (khóa address/lat/lon theo hồ sơ nếu khách hàng đã có tọa độ)
+    req_data = req_in.model_dump()
+    if cust.lat is not None and cust.lon is not None:
+        req_data["address"] = cust.address
+        req_data["lat"] = cust.lat
+        req_data["lon"] = cust.lon
+    sr = ServiceRequest(**req_data)
     db.add(sr)
     db.flush()
 

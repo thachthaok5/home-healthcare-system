@@ -15,7 +15,6 @@ from typing import List, Optional
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.main import app
@@ -23,46 +22,16 @@ from app.models import (
     AIPrediction,
     Assignment,
     Employee,
-    EmployeeAvailability,
     LeaveRequest,
     ServiceRequest,
 )
+from tests.conftest import VN_TZ, pick_working_date, vn_dt
 
-VN_TZ = timezone(timedelta(hours=7))
 client = TestClient(app)
 
 
-def _pick_working_date(db: Session) -> date:
-    """
-    Chọn ngày gần nhất từ ngày mai trở đi không phải Chủ nhật và có lịch làm việc trong DB.
-    Nếu DB seed không còn ngày tương lai, lấy ngày làm việc gần nhất có trong EmployeeAvailability.
-    """
-    today_vn = datetime.now(VN_TZ).date()
-    candidate = today_vn + timedelta(days=1)
-    for _ in range(14):
-        if candidate.weekday() != 6:
-            has_avail = db.execute(
-                select(EmployeeAvailability.availability_id).where(
-                    EmployeeAvailability.date == candidate,
-                    EmployeeAvailability.availability_type == "working",
-                )
-            ).first()
-            if has_avail:
-                return candidate
-        candidate += timedelta(days=1)
-
-    fallback = db.execute(
-        select(EmployeeAvailability.date)
-        .where(EmployeeAvailability.availability_type == "working")
-        .order_by(EmployeeAvailability.date.desc())
-    ).scalars().first()
-    if fallback and fallback.weekday() != 6:
-        return fallback
-    return today_vn + timedelta(days=1 if (today_vn + timedelta(days=1)).weekday() != 6 else 2)
-
-
 def _iso_vn(d: date, hh: int, mm: int) -> str:
-    return datetime(d.year, d.month, d.day, hh, mm, tzinfo=VN_TZ).isoformat()
+    return vn_dt(d, hh, mm).isoformat()
 
 
 def _create_test_request(d: date, start_hh: int = 8, end_hh: int = 11) -> int:
@@ -127,7 +96,7 @@ def _cleanup(
 
 
 def test_manual_assignment_valid_returns_201(db_session: Session):
-    target_date = _pick_working_date(db_session)
+    target_date = pick_working_date(db_session)
     req_ids: List[int] = []
     assign_ids: List[int] = []
     try:
@@ -154,7 +123,7 @@ def test_manual_assignment_valid_returns_201(db_session: Session):
 
 
 def test_manual_assignment_outside_shift_lunch_break_returns_400_h3(db_session: Session):
-    target_date = _pick_working_date(db_session)
+    target_date = pick_working_date(db_session)
     req_ids: List[int] = []
     try:
         req_id = _create_test_request(target_date, start_hh=8, end_hh=14)
@@ -179,7 +148,7 @@ def test_manual_assignment_outside_shift_lunch_break_returns_400_h3(db_session: 
 
 
 def test_manual_assignment_end_before_or_equal_start_returns_400(db_session: Session):
-    target_date = _pick_working_date(db_session)
+    target_date = pick_working_date(db_session)
     req_ids: List[int] = []
     try:
         req_id = _create_test_request(target_date)
@@ -203,7 +172,7 @@ def test_manual_assignment_end_before_or_equal_start_returns_400(db_session: Ses
 
 
 def test_manual_assignment_during_approved_leave_returns_400_h3(db_session: Session):
-    target_date = _pick_working_date(db_session)
+    target_date = pick_working_date(db_session)
     req_ids: List[int] = []
     leave_ids: List[int] = []
     try:
@@ -241,7 +210,7 @@ def test_manual_assignment_during_approved_leave_returns_400_h3(db_session: Sess
 
 
 def test_manual_assignment_overlap_returns_400_h4(db_session: Session):
-    target_date = _pick_working_date(db_session)
+    target_date = pick_working_date(db_session)
     req_ids: List[int] = []
     assign_ids: List[int] = []
     try:
@@ -281,7 +250,7 @@ def test_manual_assignment_overlap_returns_400_h4(db_session: Session):
 
 
 def test_override_shift_15min_same_employee_excludes_self_returns_200(db_session: Session):
-    target_date = _pick_working_date(db_session)
+    target_date = pick_working_date(db_session)
     req_ids: List[int] = []
     assign_ids: List[int] = []
     try:
@@ -321,7 +290,7 @@ def test_override_shift_15min_same_employee_excludes_self_returns_200(db_session
 
 
 def test_override_outside_shift_returns_400_h3(db_session: Session):
-    target_date = _pick_working_date(db_session)
+    target_date = pick_working_date(db_session)
     req_ids: List[int] = []
     assign_ids: List[int] = []
     try:
@@ -360,7 +329,7 @@ def test_override_outside_shift_returns_400_h3(db_session: Session):
 
 
 def test_resolve_conflict_outside_shift_returns_400_h3_and_does_not_mutate_db(db_session: Session):
-    target_date = _pick_working_date(db_session)
+    target_date = pick_working_date(db_session)
     req_ids: List[int] = []
     assign_ids: List[int] = []
     try:
@@ -404,7 +373,7 @@ def test_resolve_conflict_outside_shift_returns_400_h3_and_does_not_mutate_db(db
 
 
 def test_manual_assignment_exceeds_max_daily_minutes_returns_400_h6(db_session: Session):
-    target_date = _pick_working_date(db_session)
+    target_date = pick_working_date(db_session)
     req_ids: List[int] = []
     emp_id: Optional[int] = None
     orig_max: Optional[int] = None

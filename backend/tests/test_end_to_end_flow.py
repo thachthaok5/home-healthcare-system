@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from app.main import app
 from app.models import ServiceRequest, Assignment, ServiceResult, Rating, AIPrediction
+from tests.conftest import pick_working_date, vn_dt
 
 client = TestClient(app)
 
@@ -37,13 +38,10 @@ def test_complete_phase_f_closed_loop_workflow(db_session):
 
     try:
         # BƯỚC 1: Tiếp nhận & Thẩm định yêu cầu
-        # Chọn ngày hẹn trong tuần (tránh Chủ Nhật nghỉ) vào ca sáng (8:30) nằm trong khung làm việc (07:30 - 11:30)
-        now_dt = datetime.now(timezone.utc)
-        target_day = (now_dt + timedelta(days=4)).date()
-        if target_day.weekday() == 6:  # Nếu là Chủ Nhật, dời sang Thứ Hai
-            target_day += timedelta(days=1)
-        pref_start = datetime(target_day.year, target_day.month, target_day.day, 8, 30, tzinfo=timezone.utc)
-        pref_end = pref_start + timedelta(hours=2)
+        # Chọn ngày làm việc gần nhất (bỏ Chủ Nhật) vào ca sáng (08:00 - 11:00 +07:00)
+        target_day = pick_working_date(db_session)
+        pref_start = vn_dt(target_day, 8, 0)
+        pref_end = vn_dt(target_day, 11, 0)
 
         req_payload = {
             "customer_id": 1,

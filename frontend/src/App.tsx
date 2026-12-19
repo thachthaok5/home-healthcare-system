@@ -824,6 +824,9 @@ export function App() {
             <span className="hidden md:inline-flex items-center gap-1 ml-2 px-2 py-0.5 rounded text-[11px] bg-canvas text-muted border border-line font-mono-num">
               {currentRoute}
             </span>
+            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-brand-50 text-brand-700 border border-brand-200">
+              Demo · dữ liệu mô phỏng
+            </span>
           </div>
 
           {/* Center/Right: Global Search + Shift/Date Context + Notifications + User Avatar */}

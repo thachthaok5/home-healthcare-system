@@ -9,7 +9,7 @@ from app.api.constraints import ensure_hard_constraints
 from app.api.deps import get_db
 from app.models import (
     Assignment, ServiceRequest, Employee, ServiceResult,
-    ServiceRequiredSkill, EmployeeSkill, AIPrediction, Rating
+    AIPrediction, Rating
 )
 from app.schemas.assignment import (
     ManualAssignmentCreate, AssignmentConfirmRequest, AssignmentOverrideRequest,
@@ -190,6 +190,11 @@ def override_assignment(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phân công")
 
     sr = assign.request
+    if not sr:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Phân công không gắn với yêu cầu dịch vụ",
+        )
     target_emp_id = override_in.new_employee_id or assign.employee_id
     new_start = override_in.scheduled_start or assign.scheduled_start
     new_end = override_in.scheduled_end or assign.scheduled_end
@@ -238,6 +243,74 @@ def override_assignment(
         confirmed_at=assign.confirmed_at,
         override_reason=assign.override_reason,
         created_at=assign.created_at
+    )
+
+
+@router.post(
+    "/{assignment_id}/start",
+    response_model=AssignmentOut,
+    summary="Nhân viên bắt đầu ca (chuyển yêu cầu sang Đang thực hiện)",
+)
+def start_assignment(
+    assignment_id: int,
+    db: Session = Depends(get_db),
+):
+    assign = db.get(Assignment, assignment_id)
+    if not assign:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy phân công",
+        )
+
+    if assign.assignment_status != "confirmed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Chỉ bắt đầu được ca đã được điều phối viên xác nhận",
+        )
+
+    sr = assign.request
+    if not sr:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Phân công không gắn với yêu cầu dịch vụ",
+        )
+
+    if sr.status == "in_progress":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ca này đã bắt đầu",
+        )
+    if sr.status == "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ca này đã hoàn thành",
+        )
+    if sr.status not in ("scheduled", "assigned"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Trạng thái yêu cầu không hợp lệ để bắt đầu ca",
+        )
+
+    sr.status = "in_progress"
+    db.commit()
+    db.refresh(assign)
+
+    return AssignmentOut(
+        assignment_id=assign.assignment_id,
+        request_id=assign.request_id,
+        employee_id=assign.employee_id,
+        employee_name=assign.employee.full_name if assign.employee else None,
+        customer_name=sr.customer.full_name if sr.customer else None,
+        service_name=sr.service.service_name if sr.service else None,
+        scheduled_start=assign.scheduled_start,
+        scheduled_end=assign.scheduled_end,
+        assignment_status=assign.assignment_status,
+        recommendation_score=assign.recommendation_score,
+        explanation=assign.explanation,
+        confirmed_by=assign.confirmed_by,
+        confirmed_at=assign.confirmed_at,
+        override_reason=assign.override_reason,
+        created_at=assign.created_at,
     )
 
 
