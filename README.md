@@ -15,7 +15,7 @@
 5. [Cài đặt PostgreSQL](#5-cài-đặt-postgresql)
 6. [Cài đặt và chạy Backend (FastAPI)](#6-cài-đặt-và-chạy-backend-fastapi)
 7. [Nạp dữ liệu mẫu (seed)](#7-nạp-dữ-liệu-mẫu-seed)
-8. [Tài khoản demo](#8-tài-khoản-demo)
+8. [Tài khoản demo và phân quyền](#8-tài-khoản-demo-và-phân-quyền)
 9. [Cài đặt và chạy Frontend (React)](#9-cài-đặt-và-chạy-frontend-react)
 10. [Chạy kiểm thử](#10-chạy-kiểm-thử)
 11. [Tái lập thực nghiệm](#11-tái-lập-thực-nghiệm)
@@ -235,21 +235,25 @@ Lưu ý: ngày của dữ liệu tính theo `date.today()` lúc chạy seed. Vì
 
 ---
 
-## 8. Tài khoản demo
+## 8. Tài khoản demo và phân quyền
 
 Mật khẩu chung cho mọi tài khoản: **`123456`** (chỉ dùng cho môi trường demo).
 
-| Username | Vai trò | Ghi chú |
-|---|---|---|
-| `admin` | ADMIN | Toàn quyền |
-| `coordinator1`, `coordinator2` | COORDINATOR | Tài khoản dùng trong kịch bản demo |
-| `manager` | MANAGER | Xem KPI |
-| `staff1` … `staff10` | HEALTHCARE_STAFF | Gắn với 10 nhân viên y tế |
-| `cust1` … `cust20` | CUSTOMER | Gắn với 20 khách hàng |
+Mọi API nghiệp vụ đều yêu cầu đăng nhập bằng JWT (thiếu, sai hoặc hết hạn token → `401`; sai vai trò hoặc truy cập dữ liệu của người khác → `403`). Chỉ `/health`, `/docs`, `POST /api/v1/auth/login` và `POST /api/v1/auth/token` là công khai.
 
-Đăng nhập lấy JWT qua Swagger: `POST /api/v1/auth/login` với body `{"username": "coordinator1", "password": "123456"}`, sau đó bấm **Authorize** và dán token.
+| Vai trò | Tài khoản | Vào khu vực | Quyền chính |
+|---|---|---|---|
+| ADMIN | `admin` | Giao diện điều phối (`/overview`) | Như điều phối viên |
+| COORDINATOR | `coordinator1`, `coordinator2` | Giao diện điều phối (`/overview`) | Xem và thao tác toàn bộ: tạo yêu cầu cho mọi khách, phân công, override, tối ưu OR-Tools, áp dụng lịch, xử lý trùng lịch, bắt đầu/ghi kết quả ca thay nhân viên |
+| MANAGER | `manager` | Giao diện điều phối (`/overview`), **chỉ xem** | Xem KPI, bảng điều phối, lộ trình, yêu cầu, nhân viên, phiên bản lịch, mô hình AI; mọi thao tác ghi bị chặn (API trả `403`) |
+| HEALTHCARE_STAFF | `staff1` … `staff10` (ứng với `employee_id` 1 … 10) | Trang nhân viên (`/staff`) | Xem ca của chính mình, bắt đầu ca và ghi kết quả ca của chính mình; xem hồ sơ nhân viên của mình |
+| CUSTOMER | `cust1` … `cust20` (ứng với `customer_id` 1 … 20) | Cổng khách hàng (`/portal`) | Xem hồ sơ, gửi và theo dõi yêu cầu của chính mình; xem phân công và đánh giá ca thuộc yêu cầu của mình |
 
-> **Chế độ demo.** Giao diện React chưa có màn hình đăng nhập; Cổng khách hàng cho chọn tài khoản mô phỏng và phần lớn endpoint chưa bắt buộc token. Giao diện có nhãn "Demo · dữ liệu mô phỏng". Chỉ dùng dữ liệu tổng hợp, không dùng dữ liệu bệnh nhân thật; xem mục [14](#14-giới-hạn-đã-biết).
+- Giao diện web: mở http://localhost:3000, hệ thống chuyển tới `/login`; sau khi đăng nhập tự chuyển tới khu vực đúng vai trò. Token lưu trong `localStorage` của trình duyệt, nên muốn mở cùng lúc hai vai trò (ví dụ khách hàng và điều phối viên) thì dùng hai trình duyệt khác nhau hoặc một cửa sổ ẩn danh.
+- Swagger (`/docs`): bấm **Authorize**, nhập tên đăng nhập và mật khẩu (dùng `POST /api/v1/auth/token`). Hoặc gọi `POST /api/v1/auth/login` với `{"username": "coordinator1", "password": "123456"}` rồi dán `access_token`. `GET /api/v1/auth/me` trả vai trò kèm `customer_id` / `employee_id` của tài khoản.
+- `SECRET_KEY` mặc định trong `backend/app/core/config.py` chỉ dùng cho demo; triển khai thật phải đặt khoá riêng trong `backend/.env`.
+
+> Toàn bộ dữ liệu là dữ liệu tổng hợp phục vụ demo, không phải dữ liệu bệnh nhân thật; xem mục [14](#14-giới-hạn-đã-biết).
 
 ---
 
@@ -263,7 +267,7 @@ npm ci --legacy-peer-deps     # hoặc: npm install --legacy-peer-deps
 npm run dev
 ```
 
-Mở **http://localhost:3000** (giao diện Điều phối) và **http://localhost:3000/portal** (Cổng khách hàng) trên cùng một server Vite. Vite proxy chuyển mọi request `/api/*` sang `http://localhost:8000`.
+Mở **http://localhost:3000** và đăng nhập (mục [8](#8-tài-khoản-demo-và-phân-quyền)): điều phối viên vào giao diện Điều phối, khách hàng vào **/portal**, nhân viên vào **/staff**, cùng một server Vite. Vite proxy chuyển mọi request `/api/*` sang `http://localhost:8000`.
 
 > `npm run dev` chạy Vite. Giao diện lấy toàn bộ dữ liệu từ FastAPI `/api/v1/coordinator/*`, nên backend phải chạy trước.
 
@@ -290,13 +294,15 @@ python -m pytest tests/ -v
 | `test_end_to_end_flow.py` | Luồng khép kín: tạo request → dự báo → đề xuất → xác nhận → hoàn tất → actual duration |
 | `test_assignment_constraints.py` | Mọi đường ghi phân công (thủ công, override, kéo thả đổi giờ) bị chặn khi vi phạm H3 ngoài ca/nghỉ phép, H4 trùng lịch, H6 vượt tải, giờ kết thúc ≤ giờ bắt đầu; override không tự trùng chính ca |
 | `test_assignment_start.py` | Vòng trạng thái confirmed → bắt đầu ca (`in_progress`) → hoàn thành; chặn bắt đầu hai lần, ca chưa xác nhận; khóa địa chỉ/tọa độ theo hồ sơ |
+| `test_auth_rbac.py` | Đăng nhập đúng/sai, `/auth/me`; 401 khi thiếu token; 403 khi khách hàng gọi API điều phối, xem/tạo dữ liệu của khách khác; nhân viên chỉ bắt đầu được ca của mình; MANAGER chỉ xem |
 
-Các test chọn ngày làm việc gần nhất có ca trực (bỏ Chủ nhật) qua hàm `pick_working_date` trong `tests/conftest.py`, nên không phụ thuộc ngày chạy.
+Các test chọn ngày làm việc gần nhất có ca trực (bỏ Chủ nhật) qua hàm `pick_working_date` trong `tests/conftest.py`, nên không phụ thuộc ngày chạy. Test API đăng nhập thật qua `/api/v1/auth/login` (tiện ích `auth_headers(username)` và fixture `coordinator_headers`, `staff_headers`, `customer_headers` trong `conftest.py`), không tắt xác thực.
 
 | Phiên bản | Kết quả pytest |
 |---|---|
 | Tag `thesis-experiments-final` (`0d45975`) | 33/33 passed |
 | Tag `careflow-app-v1.0` (bản bảo vệ) | 44/44 passed |
+| `main` sau v1.0 (thêm đăng nhập JWT và phân quyền) | 57/57 passed |
 
 Bộ test case thủ công cho Cổng khách hàng và giao diện Điều phối (35 case, chạy ngày 19/12/2026: 33 đạt, không có lỗi chặn) được trình bày trong báo cáo, Chương 5.
 
@@ -351,7 +357,8 @@ Bước 1–2 không nằm trong pipeline freeze: mô hình `duration_model_v1.j
 
 | # | Màn hình | Đường dẫn | Chức năng |
 |---|---|---|---|
-| 0 | Cổng khách hàng | `/portal` | Khách chọn tài khoản demo, chọn dịch vụ, ngày (thứ Hai–thứ Bảy) và giờ, mức ưu tiên rồi gửi yêu cầu; địa chỉ lấy theo hồ sơ đã có tọa độ, không sửa được; theo dõi trạng thái Chờ xử lý → Đã phân công → Đang thực hiện → Hoàn thành |
+| – | Đăng nhập | `/login` | Đăng nhập JWT, tự chuyển tới khu vực theo vai trò; khối "Tài khoản demo" điền sẵn tên đăng nhập |
+| 0 | Cổng khách hàng | `/portal` | Khách hàng (`cust1` …) đăng nhập, chọn dịch vụ, ngày (thứ Hai–thứ Bảy) và giờ, mức ưu tiên rồi gửi yêu cầu; địa chỉ lấy theo hồ sơ đã có tọa độ, không sửa được; theo dõi trạng thái Chờ xử lý → Đã phân công → Đang thực hiện → Hoàn thành |
 | 1 | Tổng quan vận hành | `/overview` | KPI trong ngày, cảnh báo ca khẩn cấp, ca chờ xếp |
 | 2 | Đề xuất AI (DSS) | `/recommendations` | Top-k ứng viên, thời lượng AI dự báo, 6/6 ràng buộc cứng, breakdown 5 tiêu chí, chấp nhận / override |
 | 3 | Bảng điều phối | `/dispatch` | Dòng thời gian theo nhân viên 07:00–19:00, phát hiện và xử lý trùng lịch; đổi giờ/đổi nhân viên bị chặn nếu vi phạm H1–H6 |
@@ -359,6 +366,7 @@ Bước 1–2 không nằm trong pipeline freeze: mô hình `duration_model_v1.j
 | 5 | Yêu cầu chăm sóc | `/requests` | Danh sách yêu cầu, tạo yêu cầu mới |
 | 6 | Đội ngũ y tế | `/team` | Nhân viên, kỹ năng, tải trong ngày |
 | 7 | Báo cáo & kiểm toán | `/reports` | Tối ưu OR-Tools (so sánh trước/sau), nhật ký override |
+| 8 | Trang nhân viên | `/staff` | Nhân viên (`staff1` …) xem ca của mình theo ngày, bấm "Bắt đầu ca", "Hoàn thành ca" (nhập giờ thực tế, ghi chú) và xem thời lượng thực tế |
 
 Ảnh chụp màn hình: `docs/screenshots/` <!-- TODO: chụp lại tại commit freeze, đặt tên 01-overview.png … 07-reports.png -->
 
@@ -376,13 +384,13 @@ Kịch bản một luồng (Khách gửi yêu cầu trên Cổng khách hàng �
 - **Định tuyến.** Mô hình là *OSRM cache + deterministic Haversine fallback*. Trong bộ kết quả đã freeze, 99,94% truy vấn lấy từ ma trận OSRM tính trước (profile driving, máy chủ OSRM công khai) và 0% rơi về Haversine. Đây là thời gian lái xe ô tô theo OSRM, chưa tính kẹt xe và chưa phải thời gian đi xe máy thực tế.
 - **Ngưỡng trễ 15 phút** dùng khi đánh giá Actual Duration là *ngưỡng dung sai được giả định trong kịch bản thực nghiệm* (tham số mô phỏng), không phải chuẩn y khoa.
 - **Runtime OR-Tools** đo trên cấu hình máy và time limit của thực nghiệm; chưa đủ để khẳng định đáp ứng vận hành thực tế.
-- **Xác thực và phân quyền (chế độ demo).** Có JWT + bcrypt (`POST /auth/login`) và hàm phân quyền `require_roles`, nhưng chưa gắn vào các API nghiệp vụ: `GET /customers`, `/service-requests`, `/assignments` và các API ghi phân công, bắt đầu ca, ghi kết quả đều gọi được không cần token. Cổng khách hàng cho chọn tài khoản mô phỏng thay vì đăng nhập. Hệ thống chỉ dùng dữ liệu tổng hợp; triển khai thật phải bật xác thực trước khi dùng dữ liệu bệnh nhân.
+- **Xác thực và phân quyền.** Đăng nhập JWT (HS256, hạn 480 phút) và phân quyền theo vai trò đã gắn vào mọi API nghiệp vụ (mục [8](#8-tài-khoản-demo-và-phân-quyền)). Đây vẫn là mức demo: mật khẩu chung `123456`, `SECRET_KEY` mặc định trong code, token lưu ở `localStorage`, chưa có làm mới token, đổi mật khẩu, khoá tài khoản sau nhiều lần sai hay nhật ký truy cập. Chỉ dùng dữ liệu tổng hợp; triển khai thật cần bổ sung các phần này trước khi dùng dữ liệu bệnh nhân.
 - **Ràng buộc cứng khi sửa tay.** DSS, OR-Tools và các API ghi phân công (`/assignments/manual`, `/assignments/{id}/override`, `/coordinator/assign`, `/coordinator/resolve-conflict`) dùng chung `SchedulingEngine.check_hard_constraints`. Riêng `/coordinator/optimize/apply` xác nhận lịch OR-Tools mà không kiểm tra lại, nên nếu có phân công tay chen vào giữa lúc tối ưu và lúc áp dụng thì có thể trùng.
 - **Tạo yêu cầu** được lưu vào CSDL qua Cổng khách hàng (`/portal` → `POST /api/v1/service-requests`). Form "Tạo yêu cầu" trong giao diện điều phối (`/requests`) chưa lưu xuống CSDL.
-- **Bắt đầu ca và ghi kết quả** thực hiện qua API `POST /api/v1/assignments/{id}/start` và `POST /api/v1/assignments/{id}/result` (chưa có ứng dụng cho nhân viên). API bắt đầu ca chưa kiểm tra người gọi và chưa so với giờ hẹn.
+- **Bắt đầu ca và ghi kết quả** thực hiện trên trang nhân viên `/staff` (gọi `POST /api/v1/assignments/{id}/start` và `/result`). Nhân viên chỉ thao tác được ca của mình; API bắt đầu ca chưa so với giờ hẹn. Trang nhân viên chưa có bản đồ và thông báo.
 - **Trạng thái "Đang thực hiện"** do backend ghi (`in_progress`) khi nhân viên bắt đầu ca. Nếu đã tới giờ hẹn mà chưa bắt đầu, Cổng chỉ hiện "Dự kiến đang thực hiện".
 - **Địa chỉ chăm sóc.** Mỗi khách hàng một địa chỉ hồ sơ đã có tọa độ; bộ lập lịch tính khoảng cách theo tọa độ hồ sơ, nên Cổng khóa địa chỉ và API ghi đè `address/latitude/longitude` theo hồ sơ. Chưa hỗ trợ nhiều địa chỉ hoặc geocode địa chỉ mới. Mã phường vẫn lấy theo dữ liệu gửi lên.
-- **Chủ nhật.** Nhân viên seed không có ca Chủ nhật; Cổng khóa Chủ nhật trên lịch, nhưng API `POST /service-requests` vẫn nhận ngày Chủ nhật.
+- **Chủ nhật.** Nhân viên seed không có ca Chủ nhật; Cổng khóa Chủ nhật trên lịch và API `POST /service-requests` từ chối ngày Chủ nhật (400).
 
 ---
 

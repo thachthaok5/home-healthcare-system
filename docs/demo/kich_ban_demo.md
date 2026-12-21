@@ -2,27 +2,28 @@
 
 **Mục tiêu:** trình diễn trọn chuỗi đóng góp của đề tài trên **một luồng nghiệp vụ liền mạch**, từ lúc khách gửi yêu cầu đến khi KPI thay đổi, chạy trên kiến trúc chính `React → FastAPI → PostgreSQL → AI/DSS/OR-Tools`.
 
-**Phiên bản demo:** tag `careflow-app-v1.0` trên `main` (có Cổng khách hàng, kiểm tra ràng buộc dùng chung, API bắt đầu ca, khóa địa chỉ theo hồ sơ). So với tag `thesis-experiments-final` (`0d45975`), bản này chỉ đổi tầng API, frontend, test và tài liệu; các module thực nghiệm, mô hình và kết quả giống hệt (CI chạy `verify_experiments.py` xanh).
+**Phiên bản demo:** nhánh `main` hiện tại, tức tag `careflow-app-v1.0` (Cổng khách hàng, kiểm tra ràng buộc dùng chung, API bắt đầu ca, khóa địa chỉ theo hồ sơ) cộng phần đăng nhập JWT, phân quyền theo vai trò và trang nhân viên `/staff`. So với tag `thesis-experiments-final` (`0d45975`), các bản này chỉ đổi tầng API, frontend, test và tài liệu; các module thực nghiệm, mô hình và kết quả giống hệt (CI chạy `verify_experiments.py` xanh). Báo cáo vẫn trích theo tag `careflow-app-v1.0`.
 
-**Thời lượng dự kiến:** 12–15 phút · **Vai trò:** khách hàng (Cổng khách hàng) rồi điều phối viên `coordinator1`
+**Thời lượng dự kiến:** 13–16 phút · **Vai trò:** khách hàng `cust1` (Cổng khách hàng), điều phối viên `coordinator1`, nhân viên được phân công (`staffN`) · mật khẩu chung `123456`
 
 | Bước | Nội dung | Đóng góp minh họa | Thời gian |
 |---|---|---|---|
 | 0 | Chuẩn bị môi trường | Tái lập | trước giờ demo |
+| Mở đầu | Đăng nhập theo vai trò | Xác thực JWT, phân quyền | 1 phút |
 | 1 | Khách gửi yêu cầu trên Cổng khách hàng | Tiếp nhận nghiệp vụ, lưu CSDL | 1,5 phút |
 | 2 | AI dự báo thời lượng | AI Duration Prediction | 1,5 phút |
 | 3 | Lọc ràng buộc cứng H1–H6 và DSS Top-K | Constraint-aware Scheduling + Explainable DSS | 2 phút |
 | 4 | Điều phối viên override / xác nhận | Human-in-the-loop | 2 phút |
 | 5 | OR-Tools tối ưu toàn ngày | Global Optimization | 2 phút |
 | 6 | Dispatch Board / Map | Trực quan hóa lịch và tour | 2 phút |
-| 7 | Nhân viên hoàn thành ca, ghi Actual Duration | Khép vòng dữ liệu | 1,5 phút |
+| 7 | Nhân viên bắt đầu và hoàn thành ca trên `/staff`, ghi Actual Duration | Khép vòng dữ liệu | 1,5 phút |
 | 8 | Dashboard KPI | Evaluation / quản trị | 1,5 phút |
 
 ---
 
 ## Bước 0. Chuẩn bị (làm trước buổi demo 1 ngày và lặp lại sáng hôm demo)
 
-1. Checkout đúng phiên bản demo: `git checkout careflow-app-v1.0`. Số liệu thực nghiệm vẫn trích từ tag `thesis-experiments-final`.
+1. Dùng nhánh `main` mới nhất: `git checkout main && git pull`. Số liệu thực nghiệm vẫn trích từ tag `thesis-experiments-final`.
 2. Bật PostgreSQL, rồi trong `backend/`:
    ```bash
    alembic upgrade head
@@ -30,10 +31,10 @@
    python -m uvicorn app.main:app --port 8000
    ```
 3. Trong `frontend/`: `npm run dev`.
-4. Mở sẵn 3 tab trình duyệt:
-   - Tab A: http://localhost:3000/portal (Cổng khách hàng, bước 1)
-   - Tab B: http://localhost:3000/overview (giao diện điều phối, bước 2–6 và 8)
-   - Tab C: http://localhost:8000/docs (Swagger, chỉ dùng cho bước 7)
+4. Mở sẵn 3 cửa sổ trình duyệt **tách biệt phiên đăng nhập**. Token lưu trong `localStorage` theo từng trình duyệt, nên hai tab thường của cùng một cửa sổ sẽ dùng chung một tài khoản. Dùng một cửa sổ thường và một cửa sổ ẩn danh, hoặc hai trình duyệt khác nhau (ví dụ Chrome và Edge):
+   - Cửa sổ A (ví dụ Chrome thường): http://localhost:3000 → đăng nhập `cust1` → Cổng khách hàng (bước 1, theo dõi trạng thái ở bước 4 và 7)
+   - Cửa sổ B (ví dụ Chrome ẩn danh): http://localhost:3000 → đăng nhập `coordinator1` → giao diện điều phối (bước 2–6 và 8)
+   - Cửa sổ C (ví dụ Edge): dùng ở bước 7 để đăng nhập tài khoản nhân viên được phân công → `/staff`
 5. Ghi lại ngày mai theo định dạng `YYYY-MM-DD` (ký hiệu `<NGAY_MAI>` bên dưới). Ca làm của nhân viên seed là 07:30–11:30 và 13:30–17:30, nên khung giờ sáng 08:00–10:00 luôn có ứng viên.
 6. Chạy thử toàn bộ kịch bản một lần, rồi seed lại để về trạng thái sạch.
 7. **Bắt buộc seed lại trong vòng vài ngày trước buổi demo.** Seed tạo ca làm cho nhân viên 14 ngày kể từ ngày chạy; quá 14 ngày, mọi phân công đều bị từ chối với lỗi H3 ("nằm ngoài ca làm việc đăng ký"). Nhân viên nghỉ Chủ nhật và Cổng khách hàng không cho chọn Chủ nhật, nên đừng seed vào thứ Bảy: khi đó "ngày mai" là Chủ nhật và 5 yêu cầu seed sẽ không có ứng viên khả thi.
@@ -42,10 +43,21 @@
 
 ---
 
+## Mở đầu. Đăng nhập theo vai trò
+
+**Thao tác:**
+1. Cửa sổ A: mở http://localhost:3000. Hệ thống tự chuyển tới `/login`. Bấm `cust1` trong khối **"Tài khoản demo (mật khẩu 123456)"** để điền sẵn tên đăng nhập, nhập mật khẩu `123456`, Enter. Hệ thống chuyển tới Cổng khách hàng `/portal`, header hiện tên khách hàng (Lê Thị Kim) và nút **Đăng xuất**.
+2. Cửa sổ B: đăng nhập `coordinator1` / `123456`, hệ thống chuyển tới `/overview`.
+3. (Tùy chọn, 20 giây) Ở cửa sổ A gõ thẳng http://localhost:3000/overview: hệ thống đưa khách hàng về lại `/portal`. Nhập sai mật khẩu ở màn hình đăng nhập: báo "Tên đăng nhập hoặc mật khẩu không chính xác".
+
+**Lời thuyết minh:** "Mọi API nghiệp vụ đều yêu cầu token JWT và kiểm tra vai trò. Khách hàng chỉ thấy và tạo yêu cầu của chính mình, nhân viên chỉ thao tác ca của mình, quản lý chỉ xem. Gọi API của vai trò khác, hoặc dữ liệu của người khác, nhận lỗi 403."
+
+---
+
 ## Bước 1. Khách gửi yêu cầu trên Cổng khách hàng
 
-**Thao tác (tab A, /portal):**
-1. Chọn tài khoản khách hàng demo (gợi ý: khách hàng đầu danh sách).
+**Thao tác (cửa sổ A, /portal, đang đăng nhập `cust1`):**
+1. Kiểm tra lời chào "Xin chào, Lê Thị Kim" và dòng "Dữ liệu trong hệ thống là dữ liệu tổng hợp phục vụ demo, không phải dữ liệu bệnh nhân thật."
 2. Mục **Chọn dịch vụ:** "Chăm sóc vết thương và thay băng tại nhà" (định mức 45 phút).
 3. Mục **Chọn thời gian:** ngày mai (mặc định; nếu ngày mai là Chủ nhật, Cổng tự chọn thứ Hai), khung **Sáng 08:00–10:00**.
 4. Mục **Địa chỉ chăm sóc:** địa chỉ và phường lấy theo hồ sơ đã có tọa độ và không sửa được. Chỉ ra dòng "Muốn chăm sóc ở địa chỉ khác, vui lòng liên hệ tổng đài".
@@ -55,9 +67,9 @@
 **Kết quả mong đợi:**
 - Thông báo "Đã gửi yêu cầu #<id>. Thời lượng dự kiến khoảng … phút."
 - Yêu cầu xuất hiện ở mục **Lịch chăm sóc** với trạng thái **Chờ xử lý**.
-- Chuyển sang tab B: trong tối đa 10 giây có thông báo "Yêu cầu mới REQ-<id> từ khách hàng …". Nếu bảng điều phối đang ở ngày khác, bấm **"Xem ngày dd/mm"**.
+- Chuyển sang cửa sổ B: trong tối đa 10 giây có thông báo "Yêu cầu mới REQ-<id> từ khách hàng …". Nếu bảng điều phối đang ở ngày khác, bấm **"Xem ngày dd/mm"**.
 
-**Lời thuyết minh:** "Đây là bản demo: khách chọn tài khoản mô phỏng, chưa đăng nhập có xác thực, và toàn bộ dữ liệu là dữ liệu tổng hợp, như nhãn Demo trên màn hình. Địa chỉ chăm sóc được khóa theo hồ sơ để địa chỉ hiển thị và tọa độ dùng tính khoảng cách luôn là một nơi. Khách không gọi điện, không cần điều phối viên nhập lại. Yêu cầu đi qua `POST /api/v1/service-requests`, được validate (giờ bắt đầu trước giờ kết thúc, khách hàng và dịch vụ tồn tại), lưu vào PostgreSQL và được dự báo thời lượng ngay. Giao diện điều phối tự làm mới nên thấy yêu cầu gần như tức thì."
+**Lời thuyết minh:** "Khách đã đăng nhập bằng tài khoản của mình; hồ sơ và địa chỉ lấy theo tài khoản, không chọn được khách khác. Toàn bộ dữ liệu là dữ liệu tổng hợp, như nhãn Demo trên màn hình. Địa chỉ chăm sóc được khóa theo hồ sơ để địa chỉ hiển thị và tọa độ dùng tính khoảng cách luôn là một nơi. Khách không gọi điện, không cần điều phối viên nhập lại. Yêu cầu đi qua `POST /api/v1/service-requests` kèm token của khách, được kiểm tra quyền (chỉ tạo cho chính mình), validate (giờ bắt đầu trước giờ kết thúc, không nhận Chủ nhật, khách hàng và dịch vụ tồn tại), lưu vào PostgreSQL và được dự báo thời lượng ngay. Giao diện điều phối tự làm mới nên thấy yêu cầu gần như tức thì."
 
 > Chọn "Khẩn cấp" thay vì "Bình thường": giao diện điều phối đang hiển thị sai nhãn mức ưu tiên 2 thành "Cao" (lỗi nhãn ở backend, không sửa vì đã freeze).
 
@@ -65,7 +77,7 @@
 
 ## Bước 2. AI dự báo thời lượng
 
-**Thao tác (tab B):** vào **Đề xuất AI (DSS)** (`/recommendations`), chọn yêu cầu vừa tạo trong hàng đợi.
+**Thao tác (cửa sổ B):** vào **Đề xuất AI (DSS)** (`/recommendations`), chọn yêu cầu vừa tạo trong hàng đợi.
 
 **Kết quả mong đợi:**
 - Thẻ yêu cầu hiển thị **thời lượng AI dự báo** bên cạnh **định mức chuẩn 45 phút**. Với `complexity_level = 3` và có thiết bị chuyên dụng, dự báo cao hơn định mức.
@@ -106,7 +118,8 @@
 - Hai yêu cầu chuyển khỏi hàng đợi, trạng thái `assigned`; phân công `confirmed`.
 - Ca override lưu `override_reason = "[CUSTOMER_REQUEST] Khách hàng quen chỉ định đích danh - …"`.
 - Hệ thống tự chuyển sang Bảng điều phối và làm nổi bật ca vừa xếp.
-- Ở tab A (Cổng khách hàng), bấm **Làm mới**: yêu cầu của khách chuyển sang **Đã xếp lịch**, hiện tên nhân viên và giờ hẹn.
+- Ở cửa sổ A (Cổng khách hàng), bấm **Làm mới**: yêu cầu của khách chuyển sang **Đã xếp lịch**, hiện tên nhân viên và giờ hẹn.
+- **Ghi lại tên nhân viên** được phân công cho yêu cầu của `cust1` để chọn tài khoản nhân viên ở bước 7.
 
 **Lời thuyết minh:** "AI chỉ đề xuất. Điều phối viên có quyền chấp nhận hoặc thay đổi, nhưng khi thay đổi phải chọn một trong 6 lý do chuẩn hóa. Dữ liệu này cho phép đo tỷ lệ chọn Top-1 và phân tích lý do override."
 
@@ -140,37 +153,53 @@
 
 ---
 
-## Bước 7. Nhân viên bắt đầu và hoàn thành ca – ghi Actual Duration
+## Bước 7. Nhân viên bắt đầu và hoàn thành ca trên trang nhân viên – ghi Actual Duration
 
-Hệ thống chưa có ứng dụng cho nhân viên, nên thao tác "nhân viên bắt đầu ca" và "báo hoàn thành" được thực hiện qua API. Nói rõ điều này với hội đồng.
+**Chọn tài khoản nhân viên:** tài khoản `staffN` ứng với `employee_id = N` (đã kiểm tra trong CSDL seed). Đăng nhập bằng tài khoản của nhân viên đã ghi lại ở bước 4:
 
-**Thao tác (Swagger, tab C):**
-1. `GET /api/v1/assignments` → lấy `assignment_id` của ca override ở bước 4.
-2. `POST /api/v1/assignments/{assignment_id}/start` (không cần body) → 200. Ở tab A, trong tối đa 10 giây yêu cầu chuyển sang **Đang thực hiện**. Gọi lần hai nhận 400 "Ca này đã bắt đầu".
-3. `POST /api/v1/assignments/{assignment_id}/result`:
-   ```json
-   {
-     "actual_start": "<NGAY_MAI>T08:05:00+07:00",
-     "actual_end": "<NGAY_MAI>T09:02:00+07:00",
-     "status_outcome": "successful",
-     "travel_minutes": 12,
-     "notes": "Hoàn thành, không phát sinh"
-   }
-   ```
-4. (Tùy chọn) `POST /api/v1/assignments/{assignment_id}/rate` với `{"score": 5, "comment": "Điều dưỡng tận tâm"}`.
+| Tài khoản | `employee_id` | Nhân viên |
+|---|---|---|
+| `staff1` | 1 | Nguyễn Văn Hùng |
+| `staff2` | 2 | Trần Thị Mai |
+| `staff3` | 3 | Lê Hoàng Nam |
+| `staff4` | 4 | Phạm Minh Tuấn |
+| `staff5` | 5 | Đỗ Thị Lan |
+| `staff6` | 6 | Vũ Thanh Tùng |
+| `staff7` | 7 | Hoàng Thị Cúc |
+| `staff8` | 8 | Bùi Đức Thắng |
+| `staff9` | 9 | Ngô Thị Bích |
+| `staff10` | 10 | Dương Quang Huy |
+
+**Thao tác (cửa sổ C):**
+1. Mở http://localhost:3000, đăng nhập `staffN` / `123456`. Hệ thống chuyển tới trang nhân viên `/staff`, header hiện tên nhân viên và nút **Đăng xuất**.
+2. Chọn ngày `<NGAY_MAI>` ở ô ngày (mặc định là hôm nay). Danh sách chỉ gồm ca của nhân viên này: giờ, khách, dịch vụ, địa chỉ, trạng thái.
+3. Ở ca của `cust1` (Lê Thị Kim), bấm **"Bắt đầu ca"**. Trạng thái chuyển **Đang thực hiện**. Ở cửa sổ A, trong tối đa 10 giây yêu cầu chuyển sang **Đang thực hiện**.
+4. Bấm **"Hoàn thành ca"**. Hộp thoại điền sẵn giờ bắt đầu thực tế (giờ đã bấm Bắt đầu) và giờ kết thúc (giờ hiện tại). Sửa thành bắt đầu `08:05`, kết thúc `09:02`, ghi chú "Hoàn thành, không phát sinh", bấm **"Xác nhận hoàn thành"**.
+5. (Tùy chọn, chứng minh phân quyền) Đăng nhập một nhân viên khác: ca này không xuất hiện trong danh sách của họ; gọi trực tiếp `POST /api/v1/assignments/{id}/start` bằng token của họ nhận 403.
 
 **Kết quả mong đợi:**
-- `actual_duration = 57` phút được hệ thống tự tính từ `actual_end − actual_start`.
+- Thông báo "Đã hoàn thành ca #<id>. Thời lượng thực tế: 57 phút." và dòng **Thời lượng thực tế: 57 phút** trên thẻ ca; `actual_duration` được hệ thống tự tính từ `actual_end − actual_start`.
 - Phân công chuyển `completed`, yêu cầu chuyển `completed`.
-- Ở tab A (Cổng khách hàng), bấm **Làm mới**: yêu cầu hiện **Hoàn thành**.
+- Ở cửa sổ A (Cổng khách hàng), bấm **Làm mới**: yêu cầu hiện **Hoàn thành**.
 
-**Lời thuyết minh:** "Đây là nơi vòng dữ liệu khép lại: actual duration được lưu để so với predicted duration, vừa dùng đánh giá sai số, vừa làm dữ liệu huấn luyện cho phiên bản model sau. Trạng thái 'Đang thực hiện' do backend ghi khi nhân viên bắt đầu ca. Nếu đã đến giờ hẹn mà nhân viên chưa bắt đầu, Cổng chỉ hiện 'Dự kiến đang thực hiện' để khách không hiểu nhầm."
+**Lời thuyết minh:** "Đây là nơi vòng dữ liệu khép lại: actual duration được lưu để so với predicted duration, vừa dùng đánh giá sai số, vừa làm dữ liệu huấn luyện cho phiên bản model sau. Trạng thái 'Đang thực hiện' do backend ghi khi nhân viên bắt đầu ca, và nhân viên chỉ bắt đầu hoặc ghi kết quả được ca của chính mình. Nếu đã đến giờ hẹn mà nhân viên chưa bắt đầu, Cổng chỉ hiện 'Dự kiến đang thực hiện' để khách không hiểu nhầm."
+
+**Dự phòng qua Swagger:** mở http://localhost:8000/docs, bấm **Authorize**, đăng nhập `staffN` / `123456`, rồi gọi `POST /api/v1/assignments/{assignment_id}/start` và `POST /api/v1/assignments/{assignment_id}/result` với body:
+```json
+{
+  "actual_start": "<NGAY_MAI>T08:05:00+07:00",
+  "actual_end": "<NGAY_MAI>T09:02:00+07:00",
+  "status_outcome": "successful",
+  "notes": "Hoàn thành, không phát sinh"
+}
+```
+Đánh giá ca (`POST /api/v1/assignments/{assignment_id}/rate`, `{"score": 5, "comment": "Điều dưỡng tận tâm"}`) làm bằng tài khoản `cust1` hoặc `coordinator1` trên Swagger.
 
 ---
 
 ## Bước 8. Dashboard KPI – đánh giá vận hành
 
-**Thao tác:** quay lại tab B, **Tổng quan vận hành** (`/overview`), tải lại trang. Có thể đối chiếu `GET /api/v1/coordinator/kpis` hoặc `GET /api/v1/dashboard/kpis` trên Swagger.
+**Thao tác:** quay lại cửa sổ B, **Tổng quan vận hành** (`/overview`), tải lại trang. Có thể đối chiếu `GET /api/v1/coordinator/kpis` hoặc `GET /api/v1/dashboard/kpis` trên Swagger (Authorize bằng `coordinator1` hoặc `manager`).
 
 **Kết quả mong đợi:** 4 KPI chính thay đổi theo các thao tác vừa làm: tỷ lệ khả thi, số ca chờ, tổng thời gian di chuyển, độ lệch phân bổ tải. Phần Báo cáo hiển thị nhật ký override vừa tạo ở bước 4.
 
@@ -185,7 +214,9 @@ Hệ thống chưa có ứng dụng cho nhân viên, nên thao tác "nhân viên
 | Hàng đợi Đề xuất AI trống | Seed đã cũ: dừng backend, chạy `seed_database.py`, bật lại. |
 | Mọi ứng viên bị loại với lỗi H3 | Seed quá 14 ngày hoặc ngày đang xét là Chủ nhật: seed lại, chọn ngày thứ Hai–thứ Bảy. |
 | Frontend không tải dữ liệu | Kiểm tra backend ở cổng 8000 (`/health`). |
-| Gửi yêu cầu trên Cổng báo lỗi | Kiểm tra backend; dự phòng: gửi cùng nội dung qua Swagger `POST /api/v1/service-requests`. |
+| Gửi yêu cầu trên Cổng báo lỗi | Kiểm tra backend; dự phòng: trên Swagger bấm **Authorize** bằng `cust1`, gửi cùng nội dung qua `POST /api/v1/service-requests`. |
+| Bị đưa về màn hình đăng nhập giữa chừng | Token hết hạn (480 phút) hoặc đã đăng xuất ở tab khác cùng trình duyệt: đăng nhập lại. |
+| Hai cửa sổ hiện cùng một tài khoản | Hai tab cùng trình duyệt dùng chung `localStorage`: mở vai trò thứ hai ở cửa sổ ẩn danh hoặc trình duyệt khác. |
 | Không thấy thông báo yêu cầu mới | Chờ 10 giây hoặc chọn đúng ngày mai trên Bảng điều phối. |
 | Solver chạy lâu | Đó là time limit; chờ hết giới hạn, giải thích rằng CP-SAT trả lời giải tốt nhất tìm được trong giới hạn. |
 | Mất mạng | Không ảnh hưởng: định tuyến có cache + fallback offline. |
@@ -202,5 +233,5 @@ Hệ thống chưa có ứng dụng cho nhân viên, nên thao tác "nhân viên
 7. **Vì sao chọn Random Forest thay vì HistGradientBoosting?** Theo kết quả trên tập validation. Lưu ý: bảng so sánh mô hình chưa có CSV trong bộ freeze, cần thống nhất cách trình bày trước buổi bảo vệ.
 8. **Nếu model lỗi thì sao?** Fallback quy tắc nghiệp vụ (định mức × (1 + 0,12 × (độ phức tạp − 1)), +12 phút nếu có thiết bị chuyên dụng), ghi `source = business_rule_fallback`.
 9. **Nếu điều phối viên sửa tay thì có tạo lịch không khả thi không?** Không. DSS, OR-Tools và mọi API ghi phân công (thủ công, override, kéo thả đổi giờ) dùng chung hàm `SchedulingEngine.check_hard_constraints`; vi phạm trả lỗi kèm mã H1–H6.
-10. **Bảo mật và dữ liệu bệnh nhân?** Bản bảo vệ chạy ở chế độ demo: Cổng chọn tài khoản mô phỏng, phần lớn API chưa kiểm tra quyền, chỉ dùng dữ liệu tổng hợp. Hạ tầng JWT và RBAC đã có (`/auth/login`, `require_roles`) nhưng chưa gắn vào API; triển khai thật phải bật xác thực trước khi dùng dữ liệu bệnh nhân.
+10. **Bảo mật và dữ liệu bệnh nhân?** Mọi API nghiệp vụ yêu cầu JWT và kiểm tra vai trò: khách hàng và nhân viên chỉ truy cập dữ liệu của chính mình (403 nếu khác), quản lý chỉ xem; có test tự động `test_auth_rbac.py`. Vẫn là mức demo: mật khẩu chung, `SECRET_KEY` mặc định, chưa có làm mới token, đổi mật khẩu hay nhật ký truy cập; chỉ dùng dữ liệu tổng hợp, triển khai thật phải bổ sung trước khi dùng dữ liệu bệnh nhân.
 11. **Làm sao tái lập kết quả?** Tag + manifest + một lệnh pipeline; CI xanh ở commit freeze và ở commit demo.
