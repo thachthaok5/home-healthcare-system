@@ -18,7 +18,10 @@ from app.main import app
 from app.models import AIModelVersion, Service
 from app.ai.duration_prediction import DurationPredictor
 
-client = TestClient(app)
+# Mặc định gửi token coordinator1: các API nghiệp vụ đều yêu cầu đăng nhập
+from tests.conftest import coordinator_client  # noqa: E402
+
+client = coordinator_client()
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 

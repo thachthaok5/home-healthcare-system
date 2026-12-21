@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -6,9 +6,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.constraints import ensure_hard_constraints
-from app.api.deps import get_db
+from app.api.deps import (
+    get_db, get_current_user, require_roles, role_of, forbidden,
+    require_customer_id, require_employee_id,
+    COORDINATOR_ROLES, OFFICE_VIEW_ROLES, STAFF_ROLE, CUSTOMER_ROLE,
+)
 from app.models import (
-    Assignment, ServiceRequest, Employee, ServiceResult,
+    User, Assignment, ServiceRequest, Employee, ServiceResult,
     AIPrediction, Rating
 )
 from app.schemas.assignment import (
@@ -19,8 +23,23 @@ from app.schemas.assignment import (
 
 router = APIRouter(prefix="/assignments", tags=["Assignments & Execution"])
 
+VN_TZ = timezone(timedelta(hours=7))
+COORDINATOR_ONLY = [Depends(require_roles(COORDINATOR_ROLES))]
 
-@router.get("/override-reasons", summary="Danh mục lý do can thiệp điều phối thủ công (Human-in-the-loop)")
+
+def _ensure_staff_owns(current_user: User, assign: Assignment, db: Session) -> None:
+    """Điều phối viên/ADMIN thao tác mọi ca; nhân viên y tế chỉ thao tác ca của mình."""
+    role = role_of(current_user)
+    if role in COORDINATOR_ROLES:
+        return
+    if role == STAFF_ROLE:
+        if assign.employee_id != require_employee_id(current_user, db):
+            raise forbidden("Nhân viên chỉ được thao tác trên ca được phân công cho mình")
+        return
+    raise forbidden()
+
+
+@router.get("/override-reasons", dependencies=COORDINATOR_ONLY, summary="Danh mục lý do can thiệp điều phối thủ công (Human-in-the-loop)")
 def get_override_reasons():
     """
     Trả về danh mục chuẩn hóa các lý do điều phối viên có thể can thiệp
@@ -37,11 +56,32 @@ def get_override_reasons():
 def list_assignments(
     status_filter: Optional[str] = None,
     employee_id: Optional[int] = None,
+    target_date: Optional[date] = Query(None, description="Lọc theo ngày làm việc (giờ Việt Nam)"),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     query = select(Assignment)
+    role = role_of(current_user)
+    if role == STAFF_ROLE:
+        own_emp = require_employee_id(current_user, db)
+        if employee_id is not None and employee_id != own_emp:
+            raise forbidden("Nhân viên chỉ được xem ca của chính mình")
+        employee_id = own_emp
+    elif role == CUSTOMER_ROLE:
+        own_cust = require_customer_id(current_user, db)
+        query = query.join(ServiceRequest, Assignment.request_id == ServiceRequest.request_id).where(
+            ServiceRequest.customer_id == own_cust
+        )
+    elif role not in OFFICE_VIEW_ROLES:
+        raise forbidden()
+    if target_date:
+        day_start = datetime.combine(target_date, time.min, tzinfo=VN_TZ)
+        query = query.where(
+            Assignment.scheduled_start >= day_start,
+            Assignment.scheduled_start < day_start + timedelta(days=1),
+        )
     if status_filter:
         query = query.where(Assignment.assignment_status == status_filter)
     if employee_id:
@@ -66,12 +106,15 @@ def list_assignments(
             confirmed_by=a.confirmed_by,
             confirmed_at=a.confirmed_at,
             override_reason=a.override_reason,
-            created_at=a.created_at
+            created_at=a.created_at,
+            request_status=a.request.status if a.request else None,
+            address=a.request.address if a.request else None,
+            actual_duration=a.service_result.actual_duration if a.service_result else None,
         ))
     return results
 
 
-@router.post("/manual", response_model=AssignmentOut, status_code=status.HTTP_201_CREATED, summary="Tạo phân công thủ công (Điều phối viên chỉ định)")
+@router.post("/manual", dependencies=COORDINATOR_ONLY, response_model=AssignmentOut, status_code=status.HTTP_201_CREATED, summary="Tạo phân công thủ công (Điều phối viên chỉ định)")
 def create_manual_assignment(
     assign_in: ManualAssignmentCreate,
     db: Session = Depends(get_db)
@@ -132,14 +175,15 @@ def create_manual_assignment(
 def confirm_assignment(
     assignment_id: int,
     confirm_in: AssignmentConfirmRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(COORDINATOR_ROLES)),
 ):
     assign = db.get(Assignment, assignment_id)
     if not assign:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phân công")
     
     assign.assignment_status = "confirmed"
-    assign.confirmed_by = confirm_in.confirmed_by
+    assign.confirmed_by = current_user.user_id  # người phê duyệt lấy từ token
     assign.confirmed_at = datetime.now(timezone.utc)
     if confirm_in.reason_code:
         label = next((item["label"] for item in OVERRIDE_REASON_METADATA if item["code"] == confirm_in.reason_code.value), confirm_in.reason_code.value)
@@ -176,7 +220,8 @@ def confirm_assignment(
 def override_assignment(
     assignment_id: int,
     override_in: AssignmentOverrideRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(COORDINATOR_ROLES)),
 ):
     """
     Cho phép điều phối viên ghi đè (override) quyết định gợi ý của AI/Solver:
@@ -213,7 +258,7 @@ def override_assignment(
     assign.scheduled_start = new_start
     assign.scheduled_end = new_end
     assign.assignment_status = "confirmed"
-    assign.confirmed_by = override_in.confirmed_by
+    assign.confirmed_by = current_user.user_id  # người phê duyệt lấy từ token
     assign.confirmed_at = datetime.now(timezone.utc)
 
     # Định dạng lý do chuẩn hóa
@@ -254,13 +299,17 @@ def override_assignment(
 def start_assignment(
     assignment_id: int,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
+    if role_of(current_user) not in COORDINATOR_ROLES and role_of(current_user) != STAFF_ROLE:
+        raise forbidden()
     assign = db.get(Assignment, assignment_id)
     if not assign:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Không tìm thấy phân công",
         )
+    _ensure_staff_owns(current_user, assign, db)
 
     if assign.assignment_status != "confirmed":
         raise HTTPException(
@@ -318,11 +367,15 @@ def start_assignment(
 def record_service_result(
     assignment_id: int,
     res_in: ServiceResultRecordRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
+    if role_of(current_user) not in COORDINATOR_ROLES and role_of(current_user) != STAFF_ROLE:
+        raise forbidden()
     assign = db.get(Assignment, assignment_id)
     if not assign:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phân công")
+    _ensure_staff_owns(current_user, assign, db)
     
     # Tính actual_duration = actual_end - actual_start (phút)
     duration_delta = res_in.actual_end - res_in.actual_start
@@ -370,11 +423,19 @@ def record_service_result(
 def rate_assignment(
     assignment_id: int,
     rate_in: RatingCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
+    role = role_of(current_user)
+    if role not in COORDINATOR_ROLES and role != CUSTOMER_ROLE:
+        raise forbidden()
     assign = db.get(Assignment, assignment_id)
     if not assign:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phân công")
+    if role == CUSTOMER_ROLE and (
+        not assign.request or assign.request.customer_id != require_customer_id(current_user, db)
+    ):
+        raise forbidden("Khách hàng chỉ được đánh giá ca thuộc yêu cầu của mình")
     
     # Kiểm tra đã đánh giá chưa (UNIQUE(assignment_id))
     existing_rating = db.execute(

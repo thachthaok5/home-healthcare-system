@@ -10,6 +10,7 @@ class LoginRequest(BaseModel):
 class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    role_name: Optional[str] = None
 
 
 class UserOut(BaseModel):
@@ -20,3 +21,6 @@ class UserOut(BaseModel):
     email: str
     role_name: str
     status: str
+    full_name: Optional[str] = None
+    customer_id: Optional[int] = None
+    employee_id: Optional[int] = None

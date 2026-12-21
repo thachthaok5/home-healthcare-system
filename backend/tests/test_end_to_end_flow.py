@@ -17,7 +17,10 @@ from app.main import app
 from app.models import ServiceRequest, Assignment, ServiceResult, Rating, AIPrediction
 from tests.conftest import pick_working_date, vn_dt
 
-client = TestClient(app)
+# Mặc định gửi token coordinator1: các API nghiệp vụ đều yêu cầu đăng nhập
+from tests.conftest import coordinator_client  # noqa: E402
+
+client = coordinator_client()
 
 
 def test_complete_phase_f_closed_loop_workflow(db_session):

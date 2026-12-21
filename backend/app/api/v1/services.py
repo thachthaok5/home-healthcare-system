@@ -3,11 +3,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user
 from app.models import Service, Skill, ServiceRequiredSkill
 from app.schemas.service import ServiceCreate, ServiceOut, SkillCreate, SkillOut, RequiredSkillInfo
 
-router = APIRouter(tags=["Services & Skills"])
+router = APIRouter(tags=["Services & Skills"], dependencies=[Depends(get_current_user)])
 
 
 @router.get("/services", response_model=List[ServiceOut], summary="Danh sách loại dịch vụ")

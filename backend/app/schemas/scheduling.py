@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 class OptimizeScheduleRequest(BaseModel):
     target_date: date
-    created_by_user_id: int = 1
+    created_by_user_id: int = 1  # Giữ để tương thích; người tạo lấy từ token đăng nhập
     allow_time_window: bool = False
     window_minutes: int = 60
     weights: Optional[Dict[str, float]] = None

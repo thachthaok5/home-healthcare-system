@@ -4,8 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
-from app.models import ServiceRequest, Customer, Service, AIPrediction, AIModelVersion
+from app.api.deps import (
+    get_db, get_current_user, role_of, forbidden, require_customer_id,
+    COORDINATOR_ROLES, OFFICE_VIEW_ROLES, CUSTOMER_ROLE,
+)
+from app.models import User, ServiceRequest, Customer, Service, AIPrediction, AIModelVersion
 from app.schemas.service_request import ServiceRequestCreate, ServiceRequestOut
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -18,8 +21,18 @@ def list_service_requests(
     customer_id: Optional[int] = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
+    role = role_of(current_user)
+    if role == CUSTOMER_ROLE:
+        own_id = require_customer_id(current_user, db)
+        if customer_id is not None and customer_id != own_id:
+            raise forbidden("Khách hàng chỉ được xem yêu cầu của chính mình")
+        customer_id = own_id
+    elif role not in OFFICE_VIEW_ROLES:
+        raise forbidden()
+
     query = select(ServiceRequest)
     if status_filter:
         query = query.where(ServiceRequest.status == status_filter)
@@ -57,12 +70,24 @@ def list_service_requests(
 
 
 @router.post("", response_model=ServiceRequestOut, status_code=status.HTTP_201_CREATED, summary="Tiếp nhận yêu cầu chăm sóc mới")
-def create_service_request(req_in: ServiceRequestCreate, db: Session = Depends(get_db)):
+def create_service_request(
+    req_in: ServiceRequestCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """
     Tiếp nhận yêu cầu chăm sóc mới và tự động dự báo thời lượng bằng AI.
     Nếu khách hàng đã có tọa độ (lat, lon) trong hồ sơ, hệ thống ghi đè address, lat, lon
     bằng giá trị hồ sơ để đảm bảo địa chỉ hiển thị khớp với tọa độ tính khoảng cách.
     """
+    # 0. Phân quyền: điều phối viên tạo cho bất kỳ khách; khách hàng chỉ tạo cho chính mình
+    role = role_of(current_user)
+    if role == CUSTOMER_ROLE:
+        if req_in.customer_id != require_customer_id(current_user, db):
+            raise forbidden("Khách hàng chỉ được tạo yêu cầu cho chính mình")
+    elif role not in COORDINATOR_ROLES:
+        raise forbidden()
+
     # 1. Thẩm định tính hợp lệ thời gian
     if req_in.preferred_start >= req_in.preferred_end:
         raise HTTPException(
@@ -143,10 +168,19 @@ def create_service_request(req_in: ServiceRequestCreate, db: Session = Depends(g
 
 
 @router.get("/{request_id}", response_model=ServiceRequestOut, summary="Xem chi tiết yêu cầu chăm sóc")
-def get_service_request(request_id: int, db: Session = Depends(get_db)):
+def get_service_request(
+    request_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    role = role_of(current_user)
+    if role not in OFFICE_VIEW_ROLES and role != CUSTOMER_ROLE:
+        raise forbidden()
     r = db.get(ServiceRequest, request_id)
     if not r:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy yêu cầu")
+    if role == CUSTOMER_ROLE and r.customer_id != require_customer_id(current_user, db):
+        raise forbidden("Khách hàng chỉ được xem yêu cầu của chính mình")
     
     pred_val = r.ai_predictions[0].predicted_duration if r.ai_predictions else None
     return ServiceRequestOut(

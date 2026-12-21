@@ -3,13 +3,17 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_roles, OFFICE_VIEW_ROLES
 from app.models import (
     Customer, Employee, ServiceRequest, Assignment,
     ServiceResult, Rating
 )
 
-router = APIRouter(prefix="/dashboard", tags=["Dashboard & KPIs"])
+router = APIRouter(
+    prefix="/dashboard",
+    tags=["Dashboard & KPIs"],
+    dependencies=[Depends(require_roles(OFFICE_VIEW_ROLES))],
+)
 
 
 @router.get("/kpis", response_model=Dict[str, Any], summary="Các chỉ số quản trị cốt lõi (KPIs)")

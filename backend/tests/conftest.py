@@ -59,3 +59,57 @@ def db_session():
     finally:
         session.rollback()
         session.close()
+
+
+# ---------------------------------------------------------------------------
+# Xác thực JWT cho test API: đăng nhập thật qua /api/v1/auth/login (không tắt
+# xác thực bằng dependency_overrides). Token được cache theo username.
+# ---------------------------------------------------------------------------
+DEMO_PASSWORD = "123456"
+_TOKEN_CACHE: dict = {}
+
+
+def auth_headers(username: str, password: str = DEMO_PASSWORD) -> dict:
+    """Đăng nhập bằng tài khoản bất kỳ và trả về header Authorization: Bearer."""
+    key = (username, password)
+    if key not in _TOKEN_CACHE:
+        from fastapi.testclient import TestClient
+        from app.main import app
+
+        res = TestClient(app).post(
+            "/api/v1/auth/login", json={"username": username, "password": password}
+        )
+        assert res.status_code == 200, f"Đăng nhập {username} thất bại: {res.text}"
+        _TOKEN_CACHE[key] = res.json()["access_token"]
+    return {"Authorization": f"Bearer {_TOKEN_CACHE[key]}"}
+
+
+def coordinator_client():
+    """TestClient mặc định gửi kèm token của coordinator1 (dùng cho test nghiệp vụ cũ)."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    c = TestClient(app)
+    c.headers.update(auth_headers("coordinator1"))
+    return c
+
+
+@pytest.fixture
+def login_headers():
+    """Tiện ích lấy header cho username bất kỳ: login_headers("staff2")."""
+    return auth_headers
+
+
+@pytest.fixture
+def coordinator_headers():
+    return auth_headers("coordinator1")
+
+
+@pytest.fixture
+def staff_headers():
+    return auth_headers("staff1")
+
+
+@pytest.fixture
+def customer_headers():
+    return auth_headers("cust1")

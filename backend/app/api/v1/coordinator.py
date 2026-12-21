@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_roles, COORDINATOR_ROLES, OFFICE_VIEW_ROLES
 from app.ai.routing import RoutingEngine
 from app.ai.scheduling import SchedulingEngine
 from app.models import (
@@ -433,7 +433,7 @@ def _kpi_payload(state: Dict[str, Any], db: Session) -> Dict[str, Any]:
     }
 
 
-@router.get("/dispatch-state")
+@router.get("/dispatch-state", dependencies=[Depends(require_roles(OFFICE_VIEW_ROLES))])
 def get_dispatch_state(
     target_date: Optional[date] = Query(None),
     db: Session = Depends(get_db),
@@ -442,7 +442,7 @@ def get_dispatch_state(
     return _build_state(db, target)
 
 
-@router.get("/kpis")
+@router.get("/kpis", dependencies=[Depends(require_roles(OFFICE_VIEW_ROLES))])
 def get_coordinator_kpis(
     target_date: Optional[date] = Query(None),
     db: Session = Depends(get_db),
@@ -457,7 +457,7 @@ class EvaluateWeightsIn(BaseModel):
     target_date: Optional[date] = None
 
 
-@router.post("/evaluate-dss")
+@router.post("/evaluate-dss", dependencies=[Depends(require_roles(COORDINATOR_ROLES))])
 def evaluate_dss(body: EvaluateWeightsIn, db: Session = Depends(get_db)):
     target = _target_date(db, body.target_date)
     state = _build_state(db, target, _backend_weights(body.weights))
@@ -474,7 +474,11 @@ class AssignIn(BaseModel):
 
 
 @router.post("/assign")
-def assign_request(body: AssignIn, db: Session = Depends(get_db)):
+def assign_request(
+    body: AssignIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(COORDINATOR_ROLES)),
+):
     rid = _parse_entity_id(body.request_id)
     eid = _parse_entity_id(body.employee_id)
     sr = db.get(ServiceRequest, rid)
@@ -487,8 +491,8 @@ def assign_request(body: AssignIn, db: Session = Depends(get_db)):
     pred = sr.ai_predictions[0].predicted_duration if sr.ai_predictions else sr.service.default_duration
     start = sr.preferred_start
     end = start + timedelta(minutes=pred)
-    coord = db.execute(select(User).where(User.username == "coordinator1")).scalars().first()
-    confirmed_by = coord.user_id if coord else body.confirmed_by
+    # Người phê duyệt là người đang đăng nhập (body.confirmed_by giữ để tương thích, không dùng)
+    confirmed_by = current_user.user_id
 
     from app.schemas.assignment import ManualAssignmentCreate
     from app.api.v1.assignments import create_manual_assignment
@@ -594,7 +598,11 @@ def _day_metrics(db: Session, target: date) -> Dict[str, Any]:
 
 
 @router.post("/optimize")
-def optimize_day(body: OptimizeIn, db: Session = Depends(get_db)):
+def optimize_day(
+    body: OptimizeIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(COORDINATOR_ROLES)),
+):
     """Chạy OR-Tools CP-SAT cho cả ngày. Kết quả là một phiên bản lịch ở trạng thái 'proposed';
     điều phối viên phải bấm áp dụng (/optimize/apply) thì lịch mới được xác nhận (human-in-the-loop)."""
     from app.models import ScheduleVersion
@@ -604,7 +612,7 @@ def optimize_day(body: OptimizeIn, db: Session = Depends(get_db)):
     result = SchedulingEngine.optimize_schedule(
         db=db,
         target_date=target,
-        created_by_user_id=1,
+        created_by_user_id=current_user.user_id,
         weights=_backend_weights(body.weights) if body.weights else None,
         allow_time_window=body.allow_time_window,
         window_minutes=90,
@@ -686,7 +694,11 @@ class ApplyOptimizationIn(BaseModel):
 
 
 @router.post("/optimize/apply")
-def apply_optimization(body: ApplyOptimizationIn, db: Session = Depends(get_db)):
+def apply_optimization(
+    body: ApplyOptimizationIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(COORDINATOR_ROLES)),
+):
     """Điều phối viên xác nhận toàn bộ phân công 'proposed' của một phiên bản lịch OR-Tools."""
     from app.models import ScheduleVersion
     ver = db.get(ScheduleVersion, body.schedule_version_id)
@@ -698,7 +710,7 @@ def apply_optimization(body: ApplyOptimizationIn, db: Session = Depends(get_db))
     for a in asgs:
         if a.assignment_status == "proposed":
             a.assignment_status = "confirmed"
-            a.confirmed_by = body.confirmed_by
+            a.confirmed_by = current_user.user_id  # body.confirmed_by giữ để tương thích, không dùng
             a.confirmed_at = now_utc
             confirmed += 1
         if a.request:
@@ -717,7 +729,7 @@ class ResolveConflictIn(BaseModel):
     new_staff_id: Optional[Any] = None
 
 
-@router.post("/resolve-conflict")
+@router.post("/resolve-conflict", dependencies=[Depends(require_roles(COORDINATOR_ROLES))])
 def resolve_conflict(body: ResolveConflictIn, db: Session = Depends(get_db)):
     from app.api.constraints import ensure_hard_constraints
 
@@ -749,7 +761,7 @@ def resolve_conflict(body: ResolveConflictIn, db: Session = Depends(get_db)):
     return _build_state(db, day)
 
 
-@router.get("/routes")
+@router.get("/routes", dependencies=[Depends(require_roles(OFFICE_VIEW_ROLES))])
 def get_routes(
     target_date: Optional[date] = Query(None),
     db: Session = Depends(get_db),

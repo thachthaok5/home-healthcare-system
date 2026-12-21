@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_roles, COORDINATOR_ROLES, OFFICE_VIEW_ROLES
 from app.models import Service, AIModelVersion
 from app.schemas.ai import DurationPredictionRequest, DurationPredictionResponse, AIModelVersionOut
 from app.ai.duration_prediction import DurationPredictor
@@ -11,7 +11,7 @@ from app.ai.duration_prediction import DurationPredictor
 router = APIRouter(prefix="/ai", tags=["AI & Predictions"])
 
 
-@router.post("/predict-duration", response_model=DurationPredictionResponse, summary="Dự đoán thời lượng dịch vụ bằng mô hình AI")
+@router.post("/predict-duration", response_model=DurationPredictionResponse, dependencies=[Depends(require_roles(COORDINATOR_ROLES))], summary="Dự đoán thời lượng dịch vụ bằng mô hình AI")
 def predict_service_duration(
     req: DurationPredictionRequest,
     db: Session = Depends(get_db)
@@ -45,7 +45,7 @@ def predict_service_duration(
     )
 
 
-@router.get("/models", response_model=List[AIModelVersionOut], summary="Danh sách các phiên bản mô hình AI đã đăng ký")
+@router.get("/models", dependencies=[Depends(require_roles(OFFICE_VIEW_ROLES))], response_model=List[AIModelVersionOut], summary="Danh sách các phiên bản mô hình AI đã đăng ký")
 def list_ai_models(db: Session = Depends(get_db)):
     models = db.execute(
         select(AIModelVersion).order_by(AIModelVersion.trained_at.desc())
@@ -53,7 +53,7 @@ def list_ai_models(db: Session = Depends(get_db)):
     return models
 
 
-@router.get("/models/active", response_model=AIModelVersionOut, summary="Xem thông tin mô hình AI đang phục vụ dự đoán")
+@router.get("/models/active", dependencies=[Depends(require_roles(OFFICE_VIEW_ROLES))], response_model=AIModelVersionOut, summary="Xem thông tin mô hình AI đang phục vụ dự đoán")
 def get_active_model(db: Session = Depends(get_db)):
     model = db.execute(
         select(AIModelVersion)
@@ -65,7 +65,7 @@ def get_active_model(db: Session = Depends(get_db)):
     return model
 
 
-@router.get("/models/comparison", summary="Báo cáo so sánh các thuật toán AI (MAE, RMSE, R2) cho đồ án")
+@router.get("/models/comparison", dependencies=[Depends(require_roles(OFFICE_VIEW_ROLES))], summary="Báo cáo so sánh các thuật toán AI (MAE, RMSE, R2) cho đồ án")
 def get_models_comparison(db: Session = Depends(get_db)):
     model = db.execute(
         select(AIModelVersion)

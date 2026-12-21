@@ -3,14 +3,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import (
+    get_db, get_current_user, require_roles, role_of, forbidden, get_current_employee_id,
+    COORDINATOR_ROLES, OFFICE_VIEW_ROLES, STAFF_ROLE,
+)
+from app.models import User
 from app.models import Employee, EmployeeSkill, Skill
 from app.schemas.employee import EmployeeCreate, EmployeeOut, SkillInfo, EmployeeSkillAssign
 
 router = APIRouter(prefix="/employees", tags=["Employees"])
 
 
-@router.get("", response_model=List[EmployeeOut], summary="Danh sách nhân viên y tế")
+@router.get("", dependencies=[Depends(require_roles(OFFICE_VIEW_ROLES))], response_model=List[EmployeeOut], summary="Danh sách nhân viên y tế")
 def list_employees(
     status_filter: Optional[str] = "active",
     employee_type: Optional[str] = None,
@@ -45,7 +49,17 @@ def list_employees(
 
 
 @router.get("/{employee_id}", response_model=EmployeeOut, summary="Xem chi tiết nhân viên")
-def get_employee(employee_id: int, db: Session = Depends(get_db)):
+def get_employee(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    role = role_of(current_user)
+    if role == STAFF_ROLE:
+        if get_current_employee_id(current_user, db) != employee_id:
+            raise forbidden("Nhân viên chỉ được xem hồ sơ của chính mình")
+    elif role not in OFFICE_VIEW_ROLES:
+        raise forbidden()
     emp = db.get(Employee, employee_id)
     if not emp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy nhân viên")
@@ -68,7 +82,7 @@ def get_employee(employee_id: int, db: Session = Depends(get_db)):
     )
 
 
-@router.post("/{employee_id}/skills", status_code=status.HTTP_201_CREATED, summary="Gán kỹ năng cho nhân viên")
+@router.post("/{employee_id}/skills", dependencies=[Depends(require_roles(COORDINATOR_ROLES))], status_code=status.HTTP_201_CREATED, summary="Gán kỹ năng cho nhân viên")
 def assign_skill(employee_id: int, skill_in: EmployeeSkillAssign, db: Session = Depends(get_db)):
     emp = db.get(Employee, employee_id)
     if not emp:

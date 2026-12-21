@@ -16,7 +16,10 @@ from app.main import app
 from app.models import ServiceRequest, Employee, ScheduleVersion, Assignment, User
 from app.ai.scheduling import SchedulingEngine
 
-client = TestClient(app)
+# Mặc định gửi token coordinator1: các API nghiệp vụ đều yêu cầu đăng nhập
+from tests.conftest import coordinator_client  # noqa: E402
+
+client = coordinator_client()
 
 
 def test_dss_scoring_computation(db_session):

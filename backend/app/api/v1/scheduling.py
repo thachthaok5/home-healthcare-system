@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, require_roles
+from app.api.deps import get_db, get_current_user, require_roles, COORDINATOR_ROLES, OFFICE_VIEW_ROLES
 from app.models import ScheduleVersion, Assignment, Employee, ServiceRequest, User
 from app.schemas.scheduling import (
     OptimizeScheduleRequest, CandidateRecommendationOut, ScheduleVersionOut,
@@ -16,10 +16,11 @@ from app.ai.scheduling import SchedulingEngine
 router = APIRouter(prefix="/schedule", tags=["Intelligent Scheduling & DSS"])
 
 
-@router.post("/optimize", summary="Tối ưu hóa lập lịch phân công toàn cục (OR-Tools CP-SAT)")
+@router.post("/optimize", dependencies=[Depends(require_roles(COORDINATOR_ROLES))], summary="Tối ưu hóa lập lịch phân công toàn cục (OR-Tools CP-SAT)")
 def optimize_schedule(
     req: OptimizeScheduleRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Kích hoạt thuật toán OR-Tools CP-SAT để tự động giải bài toán phân công
@@ -29,7 +30,7 @@ def optimize_schedule(
     result = SchedulingEngine.optimize_schedule(
         db=db,
         target_date=req.target_date,
-        created_by_user_id=req.created_by_user_id,
+        created_by_user_id=current_user.user_id,  # người thao tác lấy từ token; field cũ trong body bỏ qua
         weights=req.weights,
         allow_time_window=req.allow_time_window,
         window_minutes=req.window_minutes
@@ -39,7 +40,7 @@ def optimize_schedule(
     return result
 
 
-@router.get("/recommend-candidates/{request_id}", response_model=List[CandidateRecommendationOut], summary="Gợi ý Top ứng viên kèm điểm giải trình DSS")
+@router.get("/recommend-candidates/{request_id}", dependencies=[Depends(require_roles(COORDINATOR_ROLES))], response_model=List[CandidateRecommendationOut], summary="Gợi ý Top ứng viên kèm điểm giải trình DSS")
 def recommend_candidates(
     request_id: int,
     top_k: int = Query(3, ge=1, le=10),
@@ -57,7 +58,7 @@ def recommend_candidates(
     return candidates
 
 
-@router.post("/check-feasibility", response_model=FeasibilityCheckResponse, summary="Thẩm định 6 ràng buộc cứng theo thời gian thực khi Điều phối viên sửa lịch")
+@router.post("/check-feasibility", dependencies=[Depends(require_roles(COORDINATOR_ROLES))], response_model=FeasibilityCheckResponse, summary="Thẩm định 6 ràng buộc cứng theo thời gian thực khi Điều phối viên sửa lịch")
 def check_feasibility(
     req_body: FeasibilityCheckRequest,
     db: Session = Depends(get_db)
@@ -101,7 +102,7 @@ def check_feasibility(
         )
 
 
-@router.get("/versions", response_model=List[ScheduleVersionOut], summary="Danh sách các phiên bản lịch đã tạo")
+@router.get("/versions", dependencies=[Depends(require_roles(OFFICE_VIEW_ROLES))], response_model=List[ScheduleVersionOut], summary="Danh sách các phiên bản lịch đã tạo")
 def list_schedule_versions(
     schedule_date: Optional[date] = None,
     skip: int = Query(0, ge=0),
@@ -115,7 +116,7 @@ def list_schedule_versions(
     return db.execute(query).scalars().all()
 
 
-@router.get("/versions/{version_id}/assignments", response_model=List[AssignmentOut], summary="Danh sách phân công thuộc một phiên bản lịch")
+@router.get("/versions/{version_id}/assignments", dependencies=[Depends(require_roles(OFFICE_VIEW_ROLES))], response_model=List[AssignmentOut], summary="Danh sách phân công thuộc một phiên bản lịch")
 def get_version_assignments(version_id: int, db: Session = Depends(get_db)):
     version = db.get(ScheduleVersion, version_id)
     if not version:
@@ -150,8 +151,9 @@ def get_version_assignments(version_id: int, db: Session = Depends(get_db)):
 @router.post("/versions/{version_id}/confirm", summary="Phê duyệt hàng loạt toàn bộ phân công trong phiên bản lịch")
 def bulk_confirm_schedule_version(
     version_id: int,
-    confirmed_by: int = Query(..., description="ID Điều phối viên phê duyệt"),
-    db: Session = Depends(get_db)
+    confirmed_by: Optional[int] = Query(None, description="(Không còn dùng) Người phê duyệt lấy từ token đăng nhập"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(COORDINATOR_ROLES)),
 ):
     """
     Quy trình Human-in-the-Loop: Điều phối viên kiểm tra các đề xuất AI
@@ -170,7 +172,7 @@ def bulk_confirm_schedule_version(
         )
         .values(
             assignment_status="confirmed",
-            confirmed_by=confirmed_by,
+            confirmed_by=current_user.user_id,
             confirmed_at=now_utc
         )
     )

@@ -4,11 +4,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_roles, COORDINATOR_ROLES
 from app.models import EmployeeAvailability, Employee
 from app.schemas.availability import AvailabilityCreate, AvailabilityOut
 
-router = APIRouter(prefix="/availability", tags=["Availability"])
+router = APIRouter(
+    prefix="/availability",
+    tags=["Availability"],
+    dependencies=[Depends(require_roles(COORDINATOR_ROLES))],
+)
 
 
 @router.get("", response_model=List[AvailabilityOut], summary="Tra cứu lịch khả dụng của nhân viên")

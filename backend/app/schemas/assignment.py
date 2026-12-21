@@ -33,14 +33,16 @@ class ManualAssignmentCreate(BaseModel):
 
 
 class AssignmentConfirmRequest(BaseModel):
-    confirmed_by: int
+    # Giữ để tương thích; người phê duyệt thực tế lấy từ token đăng nhập
+    confirmed_by: Optional[int] = None
     override_reason: Optional[str] = None
     reason_code: Optional[OverrideReasonCode] = None
     override_notes: Optional[str] = None
 
 
 class AssignmentOverrideRequest(BaseModel):
-    confirmed_by: int
+    # Giữ để tương thích; người phê duyệt thực tế lấy từ token đăng nhập
+    confirmed_by: Optional[int] = None
     new_employee_id: Optional[int] = None
     scheduled_start: Optional[datetime] = None
     scheduled_end: Optional[datetime] = None
@@ -80,6 +82,10 @@ class AssignmentOut(BaseModel):
     confirmed_at: Optional[datetime] = None
     override_reason: Optional[str] = None
     created_at: datetime
+    # Thông tin bổ sung cho trang nhân viên / cổng khách hàng (tuỳ chọn)
+    request_status: Optional[str] = None
+    address: Optional[str] = None
+    actual_duration: Optional[int] = None
 
 
 class ServiceResultOut(BaseModel):

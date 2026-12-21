@@ -27,7 +27,10 @@ from app.models import (
 )
 from tests.conftest import VN_TZ, pick_working_date, vn_dt
 
-client = TestClient(app)
+# Mặc định gửi token coordinator1: các API nghiệp vụ đều yêu cầu đăng nhập
+from tests.conftest import coordinator_client  # noqa: E402
+
+client = coordinator_client()
 
 
 def _iso_vn(d: date, hh: int, mm: int) -> str:
