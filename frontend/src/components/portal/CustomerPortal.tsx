@@ -21,20 +21,19 @@ import {
   CheckOutlined,
   EnvironmentOutlined,
   InfoCircleOutlined,
+  LogoutOutlined,
   ReloadOutlined,
-  SearchOutlined,
-  SwapOutlined,
 } from '@ant-design/icons';
+import { getAuth, logout } from '../../lib/api';
 import {
   createPortalServiceRequest,
   fetchAllAssignments,
   fetchCustomerRequests,
-  fetchPortalCustomers,
+  fetchPortalCustomer,
   fetchPortalServices,
   getWardLabel,
   inferWardFromAddress,
   NHA_TRANG_WARDS,
-  stripVietnameseAccents,
   type PortalAssignment,
   type PortalCustomer,
   type PortalService,
@@ -42,30 +41,12 @@ import {
 } from './portalApi';
 import { getPriorityMeta, mapRequestStatusToStep, type MappedRequestStatus } from './requestStatus';
 
-const STORAGE_KEY = 'careflow_portal_customer_id';
 const POLL_INTERVAL_MS = 10_000;
 
-function readSavedCustomerId(): number | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = Number(raw);
-    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveCustomerId(customerId: number | null): void {
-  try {
-    if (customerId === null) {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(STORAGE_KEY, String(customerId));
-    }
-  } catch {
-    // Ignore storage errors in restricted environments
-  }
+/** customer_id của tài khoản đang đăng nhập (từ /auth/me lưu trong careflow_auth). */
+function readLoggedInCustomerId(): number | null {
+  const id = getAuth()?.user.customer_id;
+  return typeof id === 'number' && id > 0 ? id : null;
 }
 
 const VN_TZ = 'Asia/Ho_Chi_Minh';
@@ -459,12 +440,10 @@ export const CustomerPortal: React.FC = () => {
   const { message } = AntdApp.useApp();
   const [form] = Form.useForm<RequestFormValues>();
 
-  // Customer selection state
+  // Hồ sơ khách hàng của tài khoản đang đăng nhập
   const [customers, setCustomers] = useState<PortalCustomer[]>([]);
-  const [customersLoading, setCustomersLoading] = useState<boolean>(true);
   const [customersError, setCustomersError] = useState<string | null>(null);
-  const [customerQuery, setCustomerQuery] = useState<string>('');
-  const [activeCustomerId, setActiveCustomerId] = useState<number | null>(() => readSavedCustomerId());
+  const [activeCustomerId] = useState<number | null>(() => readLoggedInCustomerId());
 
   // Services state
   const [services, setServices] = useState<PortalService[]>([]);
@@ -552,32 +531,24 @@ export const CustomerPortal: React.FC = () => {
       activeCustomer.lon !== undefined
   );
 
-  // Load demo customers & services
+  // Tải hồ sơ của khách hàng đang đăng nhập & danh mục dịch vụ
   const loadInitialCatalogs = useCallback(async () => {
-    setCustomersLoading(true);
+    if (!activeCustomerId) return;
     setCustomersError(null);
     setServicesError(null);
     try {
-      const [custList, srvList] = await Promise.all([
-        fetchPortalCustomers(),
+      const [ownProfile, srvList] = await Promise.all([
+        fetchPortalCustomer(activeCustomerId),
         fetchPortalServices().catch((err: Error) => {
           setServicesError(err.message || 'Không tải được danh sách dịch vụ.');
           return [] as PortalService[];
         }),
       ]);
-      setCustomers(custList);
+      setCustomers([ownProfile]);
       const activeServices = srvList.filter((s) => s.is_active !== false && s.active !== false);
       setServices(activeServices);
-
-      // If saved customerId no longer exists in DB, clear it
-      if (activeCustomerId !== null && !custList.some((c) => c.customer_id === activeCustomerId)) {
-        setActiveCustomerId(null);
-        saveCustomerId(null);
-      }
     } catch (err) {
       setCustomersError(err instanceof Error ? err.message : 'Không thể kết nối máy chủ.');
-    } finally {
-      setCustomersLoading(false);
     }
   }, [activeCustomerId]);
 
@@ -686,28 +657,6 @@ export const CustomerPortal: React.FC = () => {
     };
   }, [requests]);
 
-  const filteredCustomers = useMemo(() => {
-    const q = stripVietnameseAccents(customerQuery.trim());
-    if (!q) return customers;
-    return customers.filter((c) =>
-      stripVietnameseAccents(`${c.full_name} ${c.phone} ${c.address}`).includes(q)
-    );
-  }, [customers, customerQuery]);
-
-  const handleSelectCustomer = (customerId: number) => {
-    saveCustomerId(customerId);
-    setActiveCustomerId(customerId);
-  };
-
-  const handleSwitchAccount = () => {
-    saveCustomerId(null);
-    setActiveCustomerId(null);
-    setCustomerQuery('');
-    setRequests([]);
-    setSubmitError(null);
-    setListError(null);
-  };
-
   const handleSubmitRequest = async (values: RequestFormValues) => {
     if (!activeCustomer || !hasProfileLocation) return;
     setSubmitting(true);
@@ -756,89 +705,45 @@ export const CustomerPortal: React.FC = () => {
     }
   };
 
-  // Screen 1: Account selector
+  // Chưa tải xong hồ sơ của tài khoản đang đăng nhập
   if (!activeCustomerId || !activeCustomer) {
     return (
       <div className="cf-portal min-h-screen bg-canvas text-ink">
         <style>{PORTAL_CSS}</style>
         <div className="max-w-[440px] mx-auto px-4 pt-[12vh] pb-10">
           <Wordmark />
-          <h1 className="font-display font-semibold text-[26px] leading-tight text-ink mt-8 mb-2">
-            Chọn tài khoản để tiếp tục
-          </h1>
-          <p className="text-[13px] text-muted m-0 mb-2">
-            Chế độ demo: chọn tài khoản khách hàng mô phỏng, chưa có đăng nhập xác thực. Toàn bộ dữ liệu là dữ liệu tổng hợp, không phải dữ liệu bệnh nhân thật.
-          </p>
-          <p className="text-[14px] text-muted m-0 mb-6">
-            Đặt lịch chăm sóc tại nhà và theo dõi từng yêu cầu của bạn.
-          </p>
-
-          {customersError ? (
+          {!activeCustomerId ? (
             <Alert
               type="error"
               showIcon
-              message="Không thể tải danh sách khách hàng"
+              className="mt-8"
+              message="Tài khoản chưa liên kết hồ sơ khách hàng"
+              description="Vui lòng đăng nhập bằng tài khoản khách hàng (ví dụ cust1)."
+              action={
+                <Button size="small" onClick={logout}>
+                  Đăng xuất
+                </Button>
+              }
+            />
+          ) : customersError ? (
+            <Alert
+              type="error"
+              showIcon
+              className="mt-8"
+              message="Không thể tải hồ sơ khách hàng"
               description={customersError}
               action={
                 <Button size="small" onClick={() => void loadInitialCatalogs()}>
                   Thử lại
                 </Button>
               }
-              className="mb-4"
             />
-          ) : null}
-
-          <div className="bg-white rounded-2xl border border-line overflow-hidden">
-            <div className="p-3 border-b border-line">
-              <Input
-                allowClear
-                size="large"
-                variant="filled"
-                prefix={<SearchOutlined className="text-subtle" />}
-                placeholder="Tìm theo tên, số điện thoại hoặc địa chỉ"
-                value={customerQuery}
-                onChange={(e) => setCustomerQuery(e.target.value)}
-                aria-label="Tìm tài khoản"
-              />
+          ) : (
+            <div className="py-12 flex flex-col items-center gap-2">
+              <Spin />
+              <span className="text-muted text-[13px]">Đang tải hồ sơ của bạn...</span>
             </div>
-
-            {customersLoading ? (
-              <div className="py-12 flex flex-col items-center gap-2">
-                <Spin />
-                <span className="text-muted text-[13px]">Đang tải tài khoản...</span>
-              </div>
-            ) : filteredCustomers.length === 0 ? (
-              <p className="text-muted text-[13px] text-center py-10 m-0">
-                Không tìm thấy tài khoản phù hợp.
-              </p>
-            ) : (
-              <ul className="list-none m-0 p-0 max-h-[50vh] overflow-y-auto divide-y divide-line">
-                {filteredCustomers.map((c) => (
-                  <li key={c.customer_id}>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectCustomer(c.customer_id)}
-                      className="cf-customer w-full flex items-center gap-3 px-4 py-3 text-left bg-transparent border-0 cursor-pointer"
-                    >
-                      <Avatar name={c.full_name} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-semibold text-[14px] text-ink truncate">
-                          {c.full_name}
-                        </span>
-                        <span className="block text-[12.5px] text-muted truncate">
-                          {c.phone}, {c.address}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <p className="text-[12px] text-subtle mt-4 m-0">
-            Bản demo dùng tài khoản khách hàng mẫu, không cần mật khẩu.
-          </p>
+          )}
         </div>
       </div>
     );
@@ -986,14 +891,9 @@ export const CustomerPortal: React.FC = () => {
             <span className="hidden sm:block text-[13.5px] font-semibold text-ink truncate max-w-[200px]">
               {activeCustomer.full_name}
             </span>
-            <Tooltip title="Đổi tài khoản">
-              <Button
-                type="text"
-                icon={<SwapOutlined />}
-                onClick={handleSwitchAccount}
-                aria-label="Đổi tài khoản"
-              />
-            </Tooltip>
+            <Button type="text" icon={<LogoutOutlined />} onClick={logout} aria-label="Đăng xuất">
+              <span className="hidden sm:inline">Đăng xuất</span>
+            </Button>
           </div>
         </div>
       </header>
@@ -1005,6 +905,9 @@ export const CustomerPortal: React.FC = () => {
           </h1>
           <p className="text-[14px] text-muted m-0 mt-1">
             Đặt lịch chăm sóc tại nhà và theo dõi tiến trình từng yêu cầu.
+          </p>
+          <p className="text-[12.5px] text-subtle m-0 mt-1">
+            Dữ liệu trong hệ thống là dữ liệu tổng hợp phục vụ demo, không phải dữ liệu bệnh nhân thật.
           </p>
         </div>
 

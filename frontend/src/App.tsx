@@ -18,8 +18,10 @@ import {
   Siren,
   ArrowRight,
   Flame,
-  ExternalLink,
+  LogOut,
+  Eye,
 } from 'lucide-react';
+import { apiFetch, getAuth, isReadOnlyOffice, logout, readErrorDetail } from './lib/api';
 import {
   AICandidate,
   DashboardKPIData,
@@ -71,6 +73,15 @@ export function App() {
   const [toastAction, setToastAction] = useState<{ label: string; onClick: () => void } | null>(null);
   const [highlightedAssignmentId, setHighlightedAssignmentId] = useState<string | null>(null);
   const knownPendingIdsRef = useRef<Set<number> | null>(null);
+  const authUser = getAuth()?.user;
+  // Vai trò MANAGER chỉ xem: chặn các thao tác ghi ở frontend (backend cũng trả 403)
+  const readOnly = isReadOnlyOffice();
+  const roleLabel =
+    authUser?.role_name === 'MANAGER'
+      ? 'Quản lý (chỉ xem)'
+      : authUser?.role_name === 'ADMIN'
+        ? 'Quản trị hệ thống'
+        : 'Điều phối viên';
 
   // Operational State from Backend API
   const [staffList, setStaffList] = useState<MedicalStaff[]>([]);
@@ -149,8 +160,8 @@ export function App() {
       if (!silent) setIsLoading(true);
       const dateQs = selectedDate ? `?target_date=${selectedDate}` : '';
       const [stateRes, kpiRes] = await Promise.all([
-        fetch(`/api/v1/coordinator/dispatch-state${dateQs}`),
-        fetch(`/api/v1/coordinator/kpis${dateQs}`),
+        apiFetch(`/api/v1/coordinator/dispatch-state${dateQs}`),
+        apiFetch(`/api/v1/coordinator/kpis${dateQs}`),
       ]);
 
       const isJsonResponse = (res: Response) =>
@@ -208,7 +219,7 @@ export function App() {
     const pollPendingRequests = async () => {
       if (document.visibilityState === 'hidden') return;
       try {
-        const res = await fetch('/api/v1/service-requests?status_filter=pending&limit=20');
+        const res = await apiFetch('/api/v1/service-requests?status_filter=pending&limit=20');
         if (!res.ok || !(res.headers.get('content-type') || '').includes('application/json')) {
           return;
         }
@@ -280,11 +291,21 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [selectedDate, fetchSystemState, showToast]);
 
+  const READ_ONLY_MSG = 'Tài khoản Quản lý chỉ có quyền xem, không thể thực hiện thao tác này.';
+  const blockIfReadOnly = (): boolean => {
+    if (readOnly) {
+      showToast(READ_ONLY_MSG);
+      return true;
+    }
+    return false;
+  };
+
   // Update DSS weights via backend
   const handleUpdateWeights = async (newWeights: DSSWeights) => {
+    if (blockIfReadOnly()) return;
     try {
       const dateQs = selectedDate ? `?target_date=${selectedDate}` : '';
-      const res = await fetch(`/api/v1/coordinator/evaluate-dss${dateQs}`, {
+      const res = await apiFetch(`/api/v1/coordinator/evaluate-dss${dateQs}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -302,6 +323,8 @@ export function App() {
         setDssWeights(data.dssWeights || newWeights);
         setUnassignedRequests(data.unassignedRequests || []);
         showToast('Đã cập nhật trọng số DSS và tính toán lại điểm phù hợp của ứng viên.');
+      } else {
+        showToast(`Không thể cập nhật trọng số: ${await readErrorDetail(res)}`);
       }
     } catch (err) {
       console.error('Error updating DSS weights:', err);
@@ -317,6 +340,7 @@ export function App() {
     overrideReason?: string,
     overrideReasonCode?: OverrideReasonCode
   ) => {
+    if (blockIfReadOnly()) return;
     const targetReq = unassignedRequests.find((r) => r.id === requestId);
     const nowTime = new Date().toLocaleTimeString('en-GB', {
       hour: '2-digit',
@@ -324,7 +348,7 @@ export function App() {
     });
 
     try {
-      const res = await fetch('/api/v1/coordinator/assign', {
+      const res = await apiFetch('/api/v1/coordinator/assign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -383,6 +407,8 @@ export function App() {
 
         // Seamlessly navigate to Dispatch Board to show where it was scheduled
         handleNavigate('/dispatch');
+      } else {
+        showToast(`Không thể phân công: ${await readErrorDetail(res)}`);
       }
     } catch (err) {
       console.error('Error confirming assignment:', err);
@@ -425,8 +451,9 @@ export function App() {
     newEndTime: string,
     newStaffId?: string
   ) => {
+    if (blockIfReadOnly()) return;
     try {
-      const res = await fetch('/api/v1/coordinator/resolve-conflict', {
+      const res = await apiFetch('/api/v1/coordinator/resolve-conflict', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -457,6 +484,7 @@ export function App() {
 
   // Reassign visit on Dispatch Board
   const handleReassignVisit = (assignmentId: string, newStaffId: string) => {
+    if (blockIfReadOnly()) return;
     const targetStaff = staffList.find((s) => s.id === newStaffId);
     if (!targetStaff) return;
     setAssignments((prev) =>
@@ -571,7 +599,8 @@ export function App() {
 
   // Run & Apply Optimization in Reports
   const handleRunOptimization = async () => {
-    const res = await fetch('/api/v1/coordinator/optimize', {
+    if (blockIfReadOnly()) return;
+    const res = await apiFetch('/api/v1/coordinator/optimize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -592,16 +621,19 @@ export function App() {
       if (data.assignments) setAssignments(data.assignments);
       if (data.unassignedRequests) setUnassignedRequests(data.unassignedRequests);
       showToast('Đã hoàn tất chạy tối ưu hóa lộ trình và cân bằng tải bằng Google OR-Tools CP-SAT.');
+    } else {
+      showToast(`Không thể chạy tối ưu: ${await readErrorDetail(res)}`);
     }
   };
 
   const handleApplyOptimization = async () => {
+    if (blockIfReadOnly()) return;
     const versionId = (optimizationResult as { scheduleVersionId?: number } | null)?.scheduleVersionId;
     if (!versionId) {
       showToast('Chưa có phiên bản lịch OR-Tools để áp dụng. Hãy chạy bộ giải trước.');
       return;
     }
-    const res = await fetch('/api/v1/coordinator/optimize/apply', {
+    const res = await apiFetch('/api/v1/coordinator/optimize/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ schedule_version_id: versionId, target_date: selectedDate }),
@@ -615,6 +647,8 @@ export function App() {
         setOptimizationResult({ ...optimizationResult, isApplied: true });
       }
       showToast('Đã áp dụng lịch trình tối ưu cho toàn bộ đội ngũ y tế.');
+    } else {
+      showToast(`Không thể áp dụng lịch: ${await readErrorDetail(res)}`);
     }
   };
 
@@ -773,17 +807,10 @@ export function App() {
           </nav>
         </div>
 
-        {/* Sidebar Footer: Portal Link, Settings & Coordinator Profile Summary */}
+        {/* Sidebar Footer: Settings & thông tin người dùng đang đăng nhập.
+            (Bỏ liên kết "Mở Cổng khách hàng": cổng khách hàng nay yêu cầu đăng nhập
+            bằng tài khoản CUSTOMER, mở ở cửa sổ riêng/ẩn danh.) */}
         <div className="p-3 border-t border-line space-y-2">
-          <a
-            href="/portal"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] font-medium text-brand-700 bg-brand-50/70 hover:bg-brand-100 border border-brand-200 transition-colors"
-          >
-            <span>Mở Cổng khách hàng</span>
-            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-          </a>
 
           <button
             type="button"
@@ -795,16 +822,14 @@ export function App() {
           </button>
 
           <div className="px-3 py-2.5 rounded-lg bg-white border border-line flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-sun-400 text-sun-700 text-[12px] font-bold flex items-center justify-center shrink-0">
-              TH
+            <div className="w-8 h-8 rounded-full bg-sun-400 text-sun-700 text-[12px] font-bold flex items-center justify-center shrink-0 uppercase">
+              {(authUser?.username || '?').slice(0, 2)}
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-[12px] font-semibold text-ink truncate">
-                Trần Thu Hà
+                {authUser?.full_name || authUser?.username}
               </div>
-              <div className="text-[11px] text-muted truncate">
-                Điều phối viên Trưởng
-              </div>
+              <div className="text-[11px] text-muted truncate">{roleLabel}</div>
             </div>
           </div>
         </div>
@@ -827,6 +852,12 @@ export function App() {
             <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-brand-50 text-brand-700 border border-brand-200">
               Demo · dữ liệu mô phỏng
             </span>
+            {readOnly && (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sun-100 text-sun-700 border border-sun-300">
+                <Eye className="w-3 h-3" />
+                Chỉ xem
+              </span>
+            )}
           </div>
 
           {/* Center/Right: Global Search + Shift/Date Context + Notifications + User Avatar */}
@@ -931,6 +962,22 @@ export function App() {
             >
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-brand-600' : ''}`} />
             </button>
+
+            {/* Người dùng đang đăng nhập + Đăng xuất */}
+            <div className="flex items-center gap-2">
+              <span className="hidden xl:block text-[12.5px] font-semibold text-ink truncate max-w-[140px]" title={roleLabel}>
+                {authUser?.username}
+              </span>
+              <button
+                type="button"
+                onClick={logout}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-line bg-white text-[12px] text-muted hover:text-ink hover:border-brand-600 cursor-pointer whitespace-nowrap"
+                title={`Đăng xuất (${authUser?.username ?? ''})`}
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden 2xl:inline">Đăng xuất</span>
+              </button>
+            </div>
           </div>
         </header>
 
@@ -1078,8 +1125,8 @@ export function App() {
               overrideLogs={overrideLogs}
               kpiData={kpiData}
               optimizationResult={optimizationResult}
-              onRunOptimization={handleRunOptimization}
-              onApplyOptimization={handleApplyOptimization}
+              onRunOptimization={readOnly ? undefined : handleRunOptimization}
+              onApplyOptimization={readOnly ? undefined : handleApplyOptimization}
               onNavigate={handleNavigate}
             />
           )}

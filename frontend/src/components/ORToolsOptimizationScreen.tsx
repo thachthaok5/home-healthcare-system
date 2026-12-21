@@ -17,6 +17,7 @@ import {
   OptimizationResult,
   OptimizationWeights,
 } from '../types/healthcare';
+import { apiFetch, isReadOnlyOffice, readErrorDetail } from '../lib/api';
 
 interface ORToolsOptimizationScreenProps {
   onApplySuccess: () => Promise<void>;
@@ -28,6 +29,8 @@ export const ORToolsOptimizationScreen: React.FC<ORToolsOptimizationScreenProps>
   onNavigateToGantt,
 }) => {
   const { message } = AntdApp.useApp();
+  // MANAGER chỉ xem: vô hiệu nút chạy/áp dụng tối ưu (backend cũng trả 403)
+  const readOnly = isReadOnlyOffice();
   const [optData, setOptData] = useState<OptimizationResult | null>(null);
   const [loading] = useState<boolean>(false);
   const [solving, setSolving] = useState<boolean>(false);
@@ -42,7 +45,7 @@ export const ORToolsOptimizationScreen: React.FC<ORToolsOptimizationScreenProps>
   const handleRunSolver = async () => {
     setSolving(true);
     try {
-      const res = await fetch('/api/v1/coordinator/optimize', {
+      const res = await apiFetch('/api/v1/coordinator/optimize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ allow_time_window: true, weights }),
@@ -53,6 +56,8 @@ export const ORToolsOptimizationScreen: React.FC<ORToolsOptimizationScreenProps>
         message.success(
           `Bộ giải OR-Tools kết thúc (${data.solverStatus}) trong ${data.solveTimeMs}ms · Điểm mục tiêu: ${data.objectiveValue}`
         );
+      } else {
+        message.error(`Không thể chạy bộ giải: ${await readErrorDetail(res)}`);
       }
     } catch (err) {
       message.error('Lỗi khi chạy bộ giải tối ưu hóa trên Server.');
@@ -69,7 +74,7 @@ export const ORToolsOptimizationScreen: React.FC<ORToolsOptimizationScreenProps>
         message.warning('Chưa có phiên bản lịch OR-Tools để áp dụng.');
         return;
       }
-      const res = await fetch('/api/v1/coordinator/optimize/apply', {
+      const res = await apiFetch('/api/v1/coordinator/optimize/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ schedule_version_id: versionId }),
@@ -80,6 +85,8 @@ export const ORToolsOptimizationScreen: React.FC<ORToolsOptimizationScreenProps>
         message.success(
           'Đã áp dụng Lịch tối ưu vào Timeline/Gantt! Toàn bộ ca chờ hợp lệ đã được xếp lịch và loại bỏ xung đột giờ.'
         );
+      } else {
+        message.error(`Không thể áp dụng lịch: ${await readErrorDetail(res)}`);
       }
     } catch (err) {
       message.error('Lỗi khi áp dụng lịch tối ưu vào hệ thống.');
@@ -95,7 +102,8 @@ export const ORToolsOptimizationScreen: React.FC<ORToolsOptimizationScreenProps>
         <button
           type="button"
           onClick={handleRunSolver}
-          disabled={solving}
+          disabled={solving || readOnly}
+          title={readOnly ? 'Tài khoản Quản lý chỉ có quyền xem' : undefined}
           className="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold disabled:opacity-60"
         >
           {solving ? 'Đang chạy bộ giải...' : 'Chạy bộ giải OR-Tools'}
@@ -142,6 +150,7 @@ export const ORToolsOptimizationScreen: React.FC<ORToolsOptimizationScreenProps>
             <Button
               onClick={handleRunSolver}
               loading={solving}
+              disabled={readOnly}
               className="border-subtle text-ink-soft hover:!bg-line/50 text-xs font-semibold flex items-center gap-1.5 h-9 px-3.5"
             >
               <Play className="w-3.5 h-3.5 text-muted" />
@@ -151,7 +160,7 @@ export const ORToolsOptimizationScreen: React.FC<ORToolsOptimizationScreenProps>
             <Button
               type="primary"
               loading={applying}
-              disabled={optData.isApplied}
+              disabled={optData.isApplied || readOnly}
               onClick={handleApplySchedule}
               className="bg-muted hover:!bg-ink-soft border-none text-xs font-semibold flex items-center gap-1.5 h-9 px-4"
             >

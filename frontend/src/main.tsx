@@ -2,10 +2,52 @@ import { createRoot } from 'react-dom/client';
 import { ConfigProvider, App as AntdApp } from 'antd';
 import App from './App.tsx';
 import CustomerPortal from './components/portal/CustomerPortal.tsx';
+import LoginPage from './components/auth/LoginPage.tsx';
+import StaffPage from './components/staff/StaffPage.tsx';
+import { getAuth, homePathForRole } from './lib/api';
 import 'leaflet/dist/leaflet.css';
 import './index.css';
 
-const isPortalRoute = window.location.pathname.toLowerCase().startsWith('/portal');
+type Area = 'login' | 'portal' | 'staff' | 'office';
+
+const path = window.location.pathname.toLowerCase();
+const requestedArea: Area = path.startsWith('/login')
+  ? 'login'
+  : path.startsWith('/portal')
+    ? 'portal'
+    : path.startsWith('/staff')
+      ? 'staff'
+      : 'office';
+
+/** Điều hướng theo vai trò: chưa đăng nhập → /login; vào sai khu vực → trang đúng vai trò. */
+function resolveArea(): Area | null {
+  const session = getAuth();
+  if (!session) {
+    if (requestedArea !== 'login') {
+      window.location.replace('/login');
+      return null;
+    }
+    return 'login';
+  }
+  const home = homePathForRole(session.user.role_name);
+  const allowedArea: Area =
+    home === '/portal' ? 'portal' : home === '/staff' ? 'staff' : home === '/overview' ? 'office' : 'login';
+  if (allowedArea === 'login') {
+    // Vai trò không xác định: buộc đăng nhập lại
+    if (requestedArea !== 'login') {
+      window.location.replace('/login');
+      return null;
+    }
+    return 'login';
+  }
+  if (requestedArea !== allowedArea) {
+    window.location.replace(home);
+    return null;
+  }
+  return allowedArea;
+}
+
+const area = resolveArea();
 
 createRoot(document.getElementById('root')!).render(
   <ConfigProvider
@@ -25,7 +67,15 @@ createRoot(document.getElementById('root')!).render(
     }}
   >
     <AntdApp>
-      {isPortalRoute ? <CustomerPortal /> : <App />}
+      {area === 'login' ? (
+        <LoginPage />
+      ) : area === 'portal' ? (
+        <CustomerPortal />
+      ) : area === 'staff' ? (
+        <StaffPage />
+      ) : area === 'office' ? (
+        <App />
+      ) : null}
     </AntdApp>
   </ConfigProvider>
 );

@@ -1,3 +1,5 @@
+import { apiFetch } from '../../lib/api';
+
 export interface PortalCustomer {
   customer_id: number;
   full_name: string;
@@ -128,30 +130,31 @@ async function parseApiResponse<T>(res: Response): Promise<T> {
   return body as T;
 }
 
-export async function fetchPortalCustomers(): Promise<PortalCustomer[]> {
-  const res = await fetch('/api/v1/customers?limit=50');
-  return parseApiResponse<PortalCustomer[]>(res);
+/** Hồ sơ của khách hàng đang đăng nhập (customer_id lấy từ /auth/me). */
+export async function fetchPortalCustomer(customerId: number): Promise<PortalCustomer> {
+  const res = await apiFetch(`/api/v1/customers/${customerId}`);
+  return parseApiResponse<PortalCustomer>(res);
 }
 
 export async function fetchPortalServices(): Promise<PortalService[]> {
-  const res = await fetch('/api/v1/services');
+  const res = await apiFetch('/api/v1/services');
   return parseApiResponse<PortalService[]>(res);
 }
 
 export async function fetchCustomerRequests(customerId: number): Promise<PortalServiceRequest[]> {
-  const res = await fetch(`/api/v1/service-requests?customer_id=${customerId}&limit=50`);
+  const res = await apiFetch(`/api/v1/service-requests?customer_id=${customerId}&limit=50`);
   return parseApiResponse<PortalServiceRequest[]>(res);
 }
 
 export async function fetchAllAssignments(): Promise<PortalAssignment[]> {
-  const res = await fetch('/api/v1/assignments?limit=100');
+  const res = await apiFetch('/api/v1/assignments?limit=100');
   return parseApiResponse<PortalAssignment[]>(res);
 }
 
 export async function createPortalServiceRequest(
   payload: CreateServiceRequestPayload
 ): Promise<PortalServiceRequest> {
-  const res = await fetch('/api/v1/service-requests', {
+  const res = await apiFetch('/api/v1/service-requests', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
