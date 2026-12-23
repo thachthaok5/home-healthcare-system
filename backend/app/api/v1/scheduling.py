@@ -1,9 +1,10 @@
 from datetime import date, datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.constraints import confirm_schedule_version, supersede_unapplied_plans
 from app.api.deps import get_db, get_current_user, require_roles, COORDINATOR_ROLES, OFFICE_VIEW_ROLES
 from app.models import ScheduleVersion, Assignment, Employee, ServiceRequest, User
 from app.schemas.scheduling import (
@@ -27,6 +28,7 @@ def optimize_schedule(
     tối ưu cho toàn bộ yêu cầu chờ xếp lịch trong ngày, bảo đảm 6 ràng buộc cứng
     và tối đa hóa hàm mục tiêu DSS.
     """
+    supersede_unapplied_plans(db, req.target_date)
     result = SchedulingEngine.optimize_schedule(
         db=db,
         target_date=req.target_date,
@@ -35,6 +37,8 @@ def optimize_schedule(
         allow_time_window=req.allow_time_window,
         window_minutes=req.window_minutes
     )
+    if result["status"] != "success":
+        db.rollback()  # không có phương án mới thì giữ nguyên phương án cũ
     if result["status"] == "infeasible":
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=result["message"])
     return result
@@ -64,7 +68,7 @@ def check_feasibility(
     db: Session = Depends(get_db)
 ):
     """
-    Khi Điều phối viên kéo thả hoặc đổi nhân viên/khung giờ trên giao diện,
+    Khi Điều phối viên đổi nhân viên/khung giờ trên giao diện,
     API lập tức kiểm tra 6 ràng buộc cứng (Skill, Active, Availability, Overlap, Travel, MaxWorkload).
     """
     emp = db.get(Employee, req_body.employee_id)
@@ -163,37 +167,14 @@ def bulk_confirm_schedule_version(
     if not version:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phiên bản lịch")
 
-    now_utc = datetime.now(timezone.utc)
-    updated = db.execute(
-        update(Assignment)
-        .where(
-            Assignment.schedule_version_id == version_id,
-            Assignment.assignment_status == "proposed"
-        )
-        .values(
-            assignment_status="confirmed",
-            confirmed_by=current_user.user_id,
-            confirmed_at=now_utc
-        )
-    )
-
-    # Đồng thời cập nhật trạng thái các Service Request sang 'assigned'
-    assigns = db.execute(
-        select(Assignment).where(Assignment.schedule_version_id == version_id)
-    ).scalars().all()
-    req_ids = [a.request_id for a in assigns]
-    if req_ids:
-        db.execute(
-            update(ServiceRequest)
-            .where(ServiceRequest.request_id.in_(req_ids))
-            .values(status="assigned")
-        )
-
-    db.commit()
-
+    confirmed, skipped = confirm_schedule_version(db, version, current_user.user_id)
+    message = f"Đã phê duyệt {confirmed} phân công của phiên bản lịch #{version_id}."
+    if skipped:
+        message += f" Bỏ ra {len(skipped)} yêu cầu không còn đạt ràng buộc."
     return {
         "status": "success",
-        "message": f"Đã phê duyệt thành công toàn bộ phân công của phiên bản lịch #{version_id}.",
-        "confirmed_count": updated.rowcount,
-        "confirmed_at": now_utc
+        "message": message,
+        "confirmed_count": confirmed,
+        "skipped": skipped,
+        "confirmed_at": datetime.now(timezone.utc),
     }

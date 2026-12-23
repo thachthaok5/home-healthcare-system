@@ -234,13 +234,18 @@ export const formatPriorityLabel = (priority: string): {
 };
 
 /**
- * Lấy giờ hẹn (HH:MM đầu tiên) từ chuỗi như '17:00 - 19:00' hoặc '09:15'.
+ * Lấy thời điểm hẹn (ms) từ chuỗi như '2026-12-23 17:00 - 19:00': ngày + giờ HH:MM đầu tiên,
+ * theo giờ Việt Nam. Không có ngày thì hiểu là hôm nay.
  */
-const parseDeadlineSeconds = (deadline?: string): number | null => {
+const parseDeadlineMs = (deadline?: string): number | null => {
   if (!deadline) return null;
-  const m = deadline.match(/(\d{1,2}):(\d{2})/);
-  if (!m) return null;
-  return Number(m[1]) * 3600 + Number(m[2]) * 60;
+  const time = deadline.match(/(\d{1,2}):(\d{2})/);
+  if (!time) return null;
+  const day =
+    deadline.match(/\d{4}-\d{2}-\d{2}/)?.[0] ??
+    new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  const ms = Date.parse(`${day}T${time[1].padStart(2, '0')}:${time[2]}:00+07:00`);
+  return Number.isNaN(ms) ? null : ms;
 };
 
 const formatDuration = (totalSeconds: number): string => {
@@ -254,27 +259,23 @@ const formatDuration = (totalSeconds: number): string => {
 
 /**
  * Đồng hồ SLA thật: đếm thời gian còn lại tới giờ bắt đầu khung hẹn của ca
- * (so với giờ hiện tại trong ngày). Đổi màu theo mức độ:
+ * (tính cả ngày hẹn). Đổi màu theo mức độ:
  *  > 30 phút: xanh · 10–30 phút: vàng nắng · < 10 phút: đỏ · quá giờ: đỏ đậm nhấp nháy.
  */
 export const UrgentCountdownBadge: React.FC<{
   deadline?: string;
   labelPrefix?: string;
 }> = ({ deadline, labelPrefix = 'Còn' }) => {
-  const deadlineSec = parseDeadlineSeconds(deadline);
-  const nowSeconds = () => {
-    const d = new Date();
-    return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
-  };
-  const [now, setNow] = useState<number>(nowSeconds);
+  const deadlineMs = parseDeadlineMs(deadline);
+  const [now, setNow] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(nowSeconds()), 1000);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  if (deadlineSec === null) return null;
-  const left = deadlineSec - now;
+  if (deadlineMs === null) return null;
+  const left = Math.floor((deadlineMs - now) / 1000);
 
   let cls = 'bg-ok-tint text-ok border-ok-line';
   let text = `${labelPrefix} ${formatDuration(left)}`;

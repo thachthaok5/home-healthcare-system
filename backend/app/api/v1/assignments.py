@@ -5,7 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.constraints import ensure_hard_constraints
+from app.api.constraints import (
+    cancel_other_proposals, ensure_assignment_editable, ensure_hard_constraints,
+    ensure_request_open, lock_request,
+)
 from app.api.deps import (
     get_db, get_current_user, require_roles, role_of, forbidden,
     require_customer_id, require_employee_id,
@@ -84,6 +87,11 @@ def list_assignments(
         )
     if status_filter:
         query = query.where(Assignment.assignment_status == status_filter)
+    else:
+        query = query.where(Assignment.assignment_status != "cancelled")
+    if role == CUSTOMER_ROLE:
+        # Khách chỉ thấy nhân viên sau khi điều phối viên xác nhận (BR09)
+        query = query.where(Assignment.assignment_status.not_in(["proposed", "cancelled"]))
     if employee_id:
         query = query.where(Assignment.employee_id == employee_id)
     query = query.order_by(Assignment.scheduled_start.desc()).offset(skip).limit(limit)
@@ -120,14 +128,17 @@ def create_manual_assignment(
     db: Session = Depends(get_db)
 ):
     # 1. Kiểm tra request và employee
-    sr = db.get(ServiceRequest, assign_in.request_id)
+    sr = lock_request(db, assign_in.request_id)
     if not sr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy yêu cầu dịch vụ")
+    ensure_request_open(db, sr)
     
     emp = db.get(Employee, assign_in.employee_id)
     if not emp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy nhân viên")
     
+    # Lựa chọn của điều phối viên thay cho đề xuất chưa duyệt trước đó của cùng yêu cầu
+    cancel_other_proposals(db, sr.request_id)
     scheduled_start, scheduled_end = ensure_hard_constraints(
         db, emp, sr, assign_in.scheduled_start, assign_in.scheduled_end
     )
@@ -182,6 +193,20 @@ def confirm_assignment(
     if not assign:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phân công")
     
+    if assign.assignment_status != "proposed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Chỉ xác nhận được phân công đang ở trạng thái đề xuất",
+        )
+    ensure_assignment_editable(db, assign)
+    if assign.request:
+        cancel_other_proposals(db, assign.request_id, keep_assignment=assign)
+        ensure_hard_constraints(
+            db, assign.employee, assign.request, assign.scheduled_start, assign.scheduled_end,
+            exclude_assignment=assign,
+        )
+        assign.request.status = "assigned"
+
     assign.assignment_status = "confirmed"
     assign.confirmed_by = current_user.user_id  # người phê duyệt lấy từ token
     assign.confirmed_at = datetime.now(timezone.utc)
@@ -240,6 +265,7 @@ def override_assignment(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Phân công không gắn với yêu cầu dịch vụ",
         )
+    ensure_assignment_editable(db, assign)
     target_emp_id = override_in.new_employee_id or assign.employee_id
     new_start = override_in.scheduled_start or assign.scheduled_start
     new_end = override_in.scheduled_end or assign.scheduled_end
@@ -249,11 +275,13 @@ def override_assignment(
     if not emp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy nhân viên được chỉ định")
 
+    cancel_other_proposals(db, sr.request_id, keep_assignment=assign)
     new_start, new_end = ensure_hard_constraints(
         db, emp, sr, new_start, new_end, exclude_assignment=assign
     )
 
     # Cập nhật thông tin phân công
+    sr.status = "assigned"
     assign.employee_id = emp.employee_id
     assign.scheduled_start = new_start
     assign.scheduled_end = new_end
@@ -377,6 +405,11 @@ def record_service_result(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phân công")
     _ensure_staff_owns(current_user, assign, db)
     
+    if assign.assignment_status == "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Phân công đã bị thay thế, không thể ghi kết quả"
+        )
+
     # Tính actual_duration = actual_end - actual_start (phút)
     duration_delta = res_in.actual_end - res_in.actual_start
     actual_mins = int(duration_delta.total_seconds() / 60)

@@ -75,12 +75,14 @@ export interface ConflictDetail {
   conflictingTimeRange: string;
   overlapMinutes: number;
   reason: string;
-  suggestedNewStart: string;
-  suggestedNewEnd: string;
+  /** null khi không còn khung giờ nào trong ngày đạt đủ ràng buộc */
+  suggestedNewStart: string | null;
+  suggestedNewEnd: string | null;
 }
 
 export interface DispatchAssignment {
   id: string;
+  requestId?: string;
   patientId: string;
   patientName: string;
   patientAge: number;
@@ -92,6 +94,7 @@ export interface DispatchAssignment {
   serviceCategory: string;
   staffId: string;
   staffName: string;
+  date?: string;     // format 'YYYY-MM-DD'
   startTime: string; // format 'HH:mm'
   endTime: string;   // format 'HH:mm'
   predictedDurationMin: number;
@@ -166,6 +169,7 @@ export interface UnassignedRequest {
   location: GeoCoord;
   serviceName: string;
   serviceCategory: string;
+  requestedDate?: string;  // 'YYYY-MM-DD'
   requestedWindow: string; // e.g. '09:15 - 11:00'
   windowStart: string;     // '09:15'
   windowEnd: string;       // '11:00'

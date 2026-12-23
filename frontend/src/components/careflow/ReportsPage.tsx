@@ -32,9 +32,12 @@ export interface ReportsPageProps {
   unassignedRequests: UnassignedRequest[];
   overrideLogs: OverrideLog[];
   kpiData: DashboardKPIData | null;
+  selectedDate: string;
   optimizationResult: OptimizationResult | null;
   onRunOptimization?: () => Promise<void>;
   onApplyOptimization?: () => Promise<void>;
+  /** Gọi sau khi tab bộ giải đã chạy hoặc áp dụng phương án, để tải lại lịch. */
+  onScheduleChanged?: () => Promise<void>;
   onNavigate?: (route: CareFlowRoute) => void;
 }
 
@@ -43,9 +46,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   assignments,
   unassignedRequests,
   overrideLogs,
+  selectedDate,
   optimizationResult,
   onRunOptimization,
   onApplyOptimization,
+  onScheduleChanged,
   onNavigate,
 }) => {
   const [activeTab, setActiveTab] = useState<'kpi_summary' | 'ortools_deepdive'>('kpi_summary');
@@ -54,7 +59,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const [isRunningSolver, setIsRunningSolver] = useState<boolean>(false);
 
   const totalAssigned = assignments.length;
-  const totalUnassigned = unassignedRequests.length;
+  // Yêu cầu đã có ca đề xuất (chưa duyệt) vẫn nằm trong hàng chờ: không đếm hai lần
+  const proposedRequestIds = new Set(assignments.map((a) => a.requestId));
+  const totalUnassigned = unassignedRequests.filter((r) => !proposedRequestIds.has(r.id)).length;
   const totalRequests = totalAssigned + totalUnassigned;
   const feasibilityRatePct =
     totalRequests > 0 ? Math.round((totalAssigned / totalRequests) * 1000) / 10 : 100;
@@ -147,7 +154,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
       {activeTab === 'ortools_deepdive' ? (
         <ORToolsOptimizationScreen
-          onApplySuccess={onApplyOptimization || (async () => {})}
+          key={selectedDate}
+          targetDate={selectedDate}
+          onScheduleChanged={onScheduleChanged || (async () => {})}
           onNavigateToGantt={() => onNavigate?.('/dispatch')}
         />
       ) : (

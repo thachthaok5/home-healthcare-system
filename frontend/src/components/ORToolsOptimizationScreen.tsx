@@ -20,12 +20,15 @@ import {
 import { apiFetch, isReadOnlyOffice, readErrorDetail } from '../lib/api';
 
 interface ORToolsOptimizationScreenProps {
-  onApplySuccess: () => Promise<void>;
+  /** Ngày đang chọn (YYYY-MM-DD): bộ giải tối ưu đúng ngày này. */
+  targetDate: string;
+  onScheduleChanged: () => Promise<void>;
   onNavigateToGantt: () => void;
 }
 
 export const ORToolsOptimizationScreen: React.FC<ORToolsOptimizationScreenProps> = ({
-  onApplySuccess,
+  targetDate,
+  onScheduleChanged,
   onNavigateToGantt,
 }) => {
   const { message } = AntdApp.useApp();
@@ -48,11 +51,16 @@ export const ORToolsOptimizationScreen: React.FC<ORToolsOptimizationScreenProps>
       const res = await apiFetch('/api/v1/coordinator/optimize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ allow_time_window: true, weights }),
+        body: JSON.stringify({
+          target_date: targetDate || undefined,
+          allow_time_window: true,
+          weights,
+        }),
       });
       if (res.ok) {
         const data: OptimizationResult = await res.json();
         setOptData(data);
+        await onScheduleChanged();
         message.success(
           `Bộ giải OR-Tools kết thúc (${data.solverStatus}) trong ${data.solveTimeMs}ms · Điểm mục tiêu: ${data.objectiveValue}`
         );
@@ -77,14 +85,28 @@ export const ORToolsOptimizationScreen: React.FC<ORToolsOptimizationScreenProps>
       const res = await apiFetch('/api/v1/coordinator/optimize/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ schedule_version_id: versionId }),
+        body: JSON.stringify({
+          schedule_version_id: versionId,
+          target_date: targetDate || undefined,
+        }),
       });
       if (res.ok) {
         setOptData((prev) => (prev ? { ...prev, isApplied: true } : prev));
-        await onApplySuccess();
-        message.success(
-          'Đã áp dụng Lịch tối ưu vào Timeline/Gantt! Toàn bộ ca chờ hợp lệ đã được xếp lịch và loại bỏ xung đột giờ.'
-        );
+        const data: {
+          confirmedCount: number;
+          skippedRequests?: { requestId: string; reason: string }[];
+        } = await res.json();
+        await onScheduleChanged();
+        const skipped = data.skippedRequests ?? [];
+        if (skipped.length > 0) {
+          message.warning(
+            `Đã xác nhận ${data.confirmedCount} ca. Chưa xếp được ${skipped
+              .map((x) => x.requestId)
+              .join(', ')}: ${skipped[0].reason}`
+          );
+        } else {
+          message.success(`Đã áp dụng lịch tối ưu: ${data.confirmedCount} ca được xác nhận.`);
+        }
       } else {
         message.error(`Không thể áp dụng lịch: ${await readErrorDetail(res)}`);
       }

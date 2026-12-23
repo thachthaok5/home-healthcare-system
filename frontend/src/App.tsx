@@ -13,6 +13,7 @@ import {
   HeartPulse,
   RefreshCw,
   CheckCircle2,
+  AlertTriangle,
   X,
   MapPin,
   Siren,
@@ -71,6 +72,7 @@ export function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastAction, setToastAction] = useState<{ label: string; onClick: () => void } | null>(null);
+  const [toastKind, setToastKind] = useState<'success' | 'error'>('success');
   const [highlightedAssignmentId, setHighlightedAssignmentId] = useState<string | null>(null);
   const knownPendingIdsRef = useRef<Set<number> | null>(null);
   const authUser = getAuth()?.user;
@@ -117,9 +119,10 @@ export function App() {
   >([]);
 
   const showToast = useCallback(
-    (msg: string, action?: { label: string; onClick: () => void }) => {
+    (msg: string, action?: { label: string; onClick: () => void }, kind: 'success' | 'error' = 'success') => {
       setToastMessage(msg);
       setToastAction(action || null);
+      setToastKind(kind);
       setTimeout(() => {
         setToastMessage((prev) => {
           if (prev === msg) {
@@ -128,10 +131,14 @@ export function App() {
           }
           return prev;
         });
-      }, action ? 8000 : 3500);
+      }, action ? 8000 : kind === 'error' ? 7000 : 3500);
     },
     []
   );
+
+  /** Thông báo lỗi (nền viền đỏ, biểu tượng cảnh báo) cho mọi thao tác ghi thất bại. */
+  const showError = useCallback((msg: string) => showToast(msg, undefined, 'error'), [showToast]);
+  const NETWORK_ERROR_MSG = 'Không kết nối được máy chủ. Kiểm tra backend (cổng 8000) rồi thử lại.';
 
   // Navigate between the 6 distinct pages and sync browser URL path
   const handleNavigate = useCallback((route: CareFlowRoute, requestId?: string) => {
@@ -294,7 +301,7 @@ export function App() {
   const READ_ONLY_MSG = 'Tài khoản Quản lý chỉ có quyền xem, không thể thực hiện thao tác này.';
   const blockIfReadOnly = (): boolean => {
     if (readOnly) {
-      showToast(READ_ONLY_MSG);
+      showError(READ_ONLY_MSG);
       return true;
     }
     return false;
@@ -324,10 +331,11 @@ export function App() {
         setUnassignedRequests(data.unassignedRequests || []);
         showToast('Đã cập nhật trọng số DSS và tính toán lại điểm phù hợp của ứng viên.');
       } else {
-        showToast(`Không thể cập nhật trọng số: ${await readErrorDetail(res)}`);
+        showError(`Không thể cập nhật trọng số: ${await readErrorDetail(res)}`);
       }
     } catch (err) {
       console.error('Error updating DSS weights:', err);
+      showError(NETWORK_ERROR_MSG);
     }
   };
 
@@ -408,10 +416,11 @@ export function App() {
         // Seamlessly navigate to Dispatch Board to show where it was scheduled
         handleNavigate('/dispatch');
       } else {
-        showToast(`Không thể phân công: ${await readErrorDetail(res)}`);
+        showError(`Không thể phân công: ${await readErrorDetail(res)}`);
       }
     } catch (err) {
       console.error('Error confirming assignment:', err);
+      showError(NETWORK_ERROR_MSG);
     }
   };
 
@@ -475,31 +484,48 @@ export function App() {
           errData && typeof errData === 'object' && 'detail' in errData && errData.detail
             ? String(errData.detail)
             : `Lỗi ${res.status}`;
-        showToast(`Không thể đổi lịch: ${detail}`);
+        showError(`Không thể đổi lịch: ${detail}`);
       }
     } catch (err) {
       console.error('Error resolving conflict:', err);
+      showError(NETWORK_ERROR_MSG);
     }
   };
 
   // Reassign visit on Dispatch Board
-  const handleReassignVisit = (assignmentId: string, newStaffId: string) => {
-    if (blockIfReadOnly()) return;
+  const handleReassignVisit = async (
+    assignmentId: string,
+    newStaffId: string,
+    reasonCode: OverrideReasonCode
+  ): Promise<boolean> => {
+    if (blockIfReadOnly()) return false;
     const targetStaff = staffList.find((s) => s.id === newStaffId);
-    if (!targetStaff) return;
-    setAssignments((prev) =>
-      prev.map((a) =>
-        a.id === assignmentId
-          ? {
-              ...a,
-              staffId: targetStaff.id,
-              staffName: targetStaff.name,
-              isConflict: false,
-            }
-          : a
-      )
-    );
-    showToast(`Đã chuyển ca ${assignmentId} sang ${targetStaff.name}.`);
+    if (!targetStaff) return false;
+    try {
+      const res = await apiFetch(
+        `/api/v1/assignments/${assignmentId.replace('ASG-', '')}/override`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            new_employee_id: Number(newStaffId.replace('EMP-', '')),
+            reason_code: reasonCode,
+            override_notes: 'Đổi nhân sự từ Bảng điều phối',
+          }),
+        }
+      );
+      if (!res.ok) {
+        showError(`Không thể đổi nhân sự: ${await readErrorDetail(res)}`);
+        return false;
+      }
+      await fetchSystemState(true);
+      showToast(`Đã chuyển ca ${assignmentId} sang ${targetStaff.name}.`);
+      return true;
+    } catch (err) {
+      console.error('Error reassigning visit:', err);
+      showError(NETWORK_ERROR_MSG);
+      return false;
+    }
   };
 
   // Create new Care Request
@@ -600,7 +626,9 @@ export function App() {
   // Run & Apply Optimization in Reports
   const handleRunOptimization = async () => {
     if (blockIfReadOnly()) return;
-    const res = await apiFetch('/api/v1/coordinator/optimize', {
+    let res: Response;
+    try {
+      res = await apiFetch('/api/v1/coordinator/optimize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -613,7 +641,12 @@ export function App() {
           slaPenaltyWeight: 10,
         },
       }),
-    });
+      });
+    } catch (err) {
+      console.error('Error running optimization:', err);
+      showError(NETWORK_ERROR_MSG);
+      return;
+    }
     if (res.ok) {
       const data = await res.json();
       setOptimizationResult(data);
@@ -622,22 +655,40 @@ export function App() {
       if (data.unassignedRequests) setUnassignedRequests(data.unassignedRequests);
       showToast('Đã hoàn tất chạy tối ưu hóa lộ trình và cân bằng tải bằng Google OR-Tools CP-SAT.');
     } else {
-      showToast(`Không thể chạy tối ưu: ${await readErrorDetail(res)}`);
+      showError(`Không thể chạy tối ưu: ${await readErrorDetail(res)}`);
     }
+  };
+
+  // Kết quả tối ưu chỉ đúng cho ngày đã chạy
+  useEffect(() => {
+    setOptimizationResult(null);
+  }, [selectedDate]);
+
+  // Tab bộ giải đã tự chạy/áp dụng: chỉ tải lại dữ liệu và bỏ kết quả cũ của tab KPI
+  const handleScheduleChanged = async () => {
+    setOptimizationResult(null);
+    await fetchSystemState(true);
   };
 
   const handleApplyOptimization = async () => {
     if (blockIfReadOnly()) return;
     const versionId = (optimizationResult as { scheduleVersionId?: number } | null)?.scheduleVersionId;
     if (!versionId) {
-      showToast('Chưa có phiên bản lịch OR-Tools để áp dụng. Hãy chạy bộ giải trước.');
+      showError('Chưa có phiên bản lịch OR-Tools để áp dụng. Hãy chạy bộ giải trước.');
       return;
     }
-    const res = await apiFetch('/api/v1/coordinator/optimize/apply', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ schedule_version_id: versionId, target_date: selectedDate }),
-    });
+    let res: Response;
+    try {
+      res = await apiFetch('/api/v1/coordinator/optimize/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ schedule_version_id: versionId, target_date: selectedDate }),
+      });
+    } catch (err) {
+      console.error('Error applying optimization:', err);
+      showError(NETWORK_ERROR_MSG);
+      return;
+    }
     if (res.ok) {
       const data = await res.json();
       setStaffList(data.staffList);
@@ -646,9 +697,18 @@ export function App() {
       if (optimizationResult) {
         setOptimizationResult({ ...optimizationResult, isApplied: true });
       }
-      showToast('Đã áp dụng lịch trình tối ưu cho toàn bộ đội ngũ y tế.');
+      const skipped: { requestId: string; reason: string }[] = data.skippedRequests || [];
+      if (skipped.length > 0) {
+        showError(
+          `Đã xác nhận ${data.confirmedCount} ca. Chưa xếp được ${skipped
+            .map((x) => x.requestId)
+            .join(', ')}: ${skipped[0].reason}`
+        );
+      } else {
+        showToast('Đã áp dụng lịch trình tối ưu cho toàn bộ đội ngũ y tế.');
+      }
     } else {
-      showToast(`Không thể áp dụng lịch: ${await readErrorDetail(res)}`);
+      showError(`Không thể áp dụng lịch: ${await readErrorDetail(res)}`);
     }
   };
 
@@ -983,8 +1043,17 @@ export function App() {
 
         {/* Toast Feedback Banner */}
         {toastMessage && (
-          <div className="fixed bottom-5 right-5 z-50 bg-ink text-white px-4 py-3 rounded-lg shadow-lg border border-brand-600 flex items-center gap-2.5 text-[13px]">
-            <CheckCircle2 className="w-4 h-4 text-ok shrink-0" />
+          <div
+            role={toastKind === 'error' ? 'alert' : 'status'}
+            className={`fixed bottom-5 right-5 z-[1100] bg-ink text-white px-4 py-3 rounded-lg shadow-lg border flex items-center gap-2.5 text-[13px] ${
+              toastKind === 'error' ? 'border-urgent border-2' : 'border-brand-600'
+            }`}
+          >
+            {toastKind === 'error' ? (
+              <AlertTriangle className="w-4 h-4 text-urgent shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-ok shrink-0" />
+            )}
             <span>{toastMessage}</span>
             {toastAction && (
               <button
@@ -1124,9 +1193,11 @@ export function App() {
               unassignedRequests={unassignedRequests}
               overrideLogs={overrideLogs}
               kpiData={kpiData}
+              selectedDate={selectedDate}
               optimizationResult={optimizationResult}
               onRunOptimization={readOnly ? undefined : handleRunOptimization}
               onApplyOptimization={readOnly ? undefined : handleApplyOptimization}
+              onScheduleChanged={handleScheduleChanged}
               onNavigate={handleNavigate}
             />
           )}

@@ -70,7 +70,7 @@ export interface RecommendationsPageProps {
   onRejectSuggestion: (requestId: string, reason: string) => void;
 }
 
-const OVERRIDE_REASONS: { code: OverrideReasonCode; label: string }[] = [
+export const OVERRIDE_REASONS: { code: OverrideReasonCode; label: string }[] = [
   { code: 'distance', label: 'distance — Vị trí địa lý thuận tiện hơn thực tế' },
   { code: 'skill', label: 'skill — Tay nghề chuyên sâu phù hợp ca bệnh nặng' },
   { code: 'customer_request', label: 'customer_request — Gia đình bệnh nhân yêu cầu đích danh' },
@@ -500,7 +500,7 @@ export const RecommendationsPage: React.FC<RecommendationsPageProps> = ({
                         <PriorityBadge
                           priority={req.priority}
                           showCountdown={isUrgent}
-                          deadline={req.requestedWindow}
+                          deadline={`${req.requestedDate ?? ''} ${req.requestedWindow}`}
                         />
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -578,7 +578,7 @@ export const RecommendationsPage: React.FC<RecommendationsPageProps> = ({
                 <PriorityBadge
                   priority={activeRequest.priority}
                   showCountdown={activeRequest.priority === 'Khẩn cấp'}
-                  deadline={activeRequest.requestedWindow}
+                  deadline={`${activeRequest.requestedDate ?? ''} ${activeRequest.requestedWindow}`}
                 />
               </div>
 
@@ -1304,56 +1304,67 @@ export const RecommendationsPage: React.FC<RecommendationsPageProps> = ({
               </button>
             </div>
 
-            <div className="space-y-3">
-              <div>
-                <label className="block text-[12px] font-medium text-ink mb-1">
-                  Chọn Nhân sự Thay thế (Đạt 6 Ràng buộc cứng) *
-                </label>
-                <select
-                  value={overrideStaffId}
-                  onChange={(e) => setOverrideStaffId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-line bg-white text-[13px] text-ink"
-                >
-                  {eligibleCandidates.map((cand) => (
-                    <option key={cand.staffId} value={cand.staffId}>
-                      {cand.rankLabel}: {cand.staffName} — Điểm DSS {cand.totalScore}% (
-                      {cand.criteria.distanceKm} km, tải {cand.criteria.projectedWorkloadPct}%)
-                    </option>
-                  ))}
-                </select>
+            {eligibleCandidates.length === 0 ? (
+              <div role="alert" className="rounded-lg border border-high-line bg-high-tint px-3.5 py-3">
+                <p className="m-0 text-[13px] font-semibold text-high-ink">
+                  Không có nhân viên nào đạt đủ 6 ràng buộc cứng cho ca này.
+                </p>
+                <p className="m-0 mt-1 text-[13px] text-ink">
+                  Chưa thể đổi ứng viên. Hãy đổi khung giờ của yêu cầu hoặc xem lại lịch làm việc của nhân viên.
+                </p>
               </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-[12px] font-medium text-ink mb-1">
+                    Chọn Nhân sự Thay thế (Đạt 6 Ràng buộc cứng) *
+                  </label>
+                  <select
+                    value={overrideStaffId}
+                    onChange={(e) => setOverrideStaffId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-line bg-white text-[13px] text-ink"
+                  >
+                    {eligibleCandidates.map((cand) => (
+                      <option key={cand.staffId} value={cand.staffId}>
+                        {cand.rankLabel}: {cand.staffName} — Điểm DSS {cand.totalScore}% (
+                        {cand.criteria.distanceKm} km, tải {cand.criteria.projectedWorkloadPct}%)
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div>
-                <label className="block text-[12px] font-medium text-ink mb-1">
-                  Lý do Can thiệp Chuẩn hóa *
-                </label>
-                <select
-                  value={overrideReasonCode}
-                  onChange={(e) => setOverrideReasonCode(e.target.value as OverrideReasonCode)}
-                  className="w-full px-3 py-2 rounded-lg border border-line bg-white text-[13px] text-ink"
-                >
-                  {OVERRIDE_REASONS.map((r) => (
-                    <option key={r.code} value={r.code}>
-                      {r.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-ink mb-1">
+                    Lý do Can thiệp Chuẩn hóa *
+                  </label>
+                  <select
+                    value={overrideReasonCode}
+                    onChange={(e) => setOverrideReasonCode(e.target.value as OverrideReasonCode)}
+                    className="w-full px-3 py-2 rounded-lg border border-line bg-white text-[13px] text-ink"
+                  >
+                    {OVERRIDE_REASONS.map((r) => (
+                      <option key={r.code} value={r.code}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div>
-                <label className="block text-[12px] font-medium text-ink mb-1">
-                  Ghi chú Giải trình Bắt buộc (override_notes) *
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  placeholder="Nhập giải trình chi tiết lý do chọn nhân sự này..."
-                  value={overrideNotes}
-                  onChange={(e) => setOverrideNotes(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-line bg-white text-[13px] text-ink"
-                />
+                <div>
+                  <label className="block text-[12px] font-medium text-ink mb-1">
+                    Ghi chú Giải trình Bắt buộc (override_notes) *
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    placeholder="Nhập giải trình chi tiết lý do chọn nhân sự này..."
+                    value={overrideNotes}
+                    onChange={(e) => setOverrideNotes(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-line bg-white text-[13px] text-ink"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-line">
               <button
@@ -1363,13 +1374,15 @@ export const RecommendationsPage: React.FC<RecommendationsPageProps> = ({
               >
                 Hủy
               </button>
-              <button
-                type="submit"
-                disabled={isSubmitting || !overrideStaffId || !overrideNotes.trim()}
-                className="px-4 py-2 rounded-lg bg-brand-600 text-white text-[13px] font-semibold hover:bg-brand-700 disabled:opacity-50 cursor-pointer"
-              >
-                {isSubmitting ? 'Đang lưu...' : 'Xác nhận Can thiệp Phân công'}
-              </button>
+              {eligibleCandidates.length > 0 && (
+                <button
+                  type="submit"
+                  disabled={isSubmitting || !overrideStaffId || !overrideNotes.trim()}
+                  className="px-4 py-2 rounded-lg bg-brand-600 text-white text-[13px] font-semibold hover:bg-brand-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {isSubmitting ? 'Đang lưu...' : 'Xác nhận Can thiệp Phân công'}
+                </button>
+              )}
             </div>
           </form>
         </div>

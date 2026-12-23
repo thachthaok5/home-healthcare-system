@@ -71,7 +71,7 @@
 
 **Lời thuyết minh:** "Khách đã đăng nhập bằng tài khoản của mình; hồ sơ và địa chỉ lấy theo tài khoản, không chọn được khách khác. Toàn bộ dữ liệu là dữ liệu tổng hợp, như nhãn Demo trên màn hình. Địa chỉ chăm sóc được khóa theo hồ sơ để địa chỉ hiển thị và tọa độ dùng tính khoảng cách luôn là một nơi. Khách không gọi điện, không cần điều phối viên nhập lại. Yêu cầu đi qua `POST /api/v1/service-requests` kèm token của khách, được kiểm tra quyền (chỉ tạo cho chính mình), validate (giờ bắt đầu trước giờ kết thúc, không nhận Chủ nhật, khách hàng và dịch vụ tồn tại), lưu vào PostgreSQL và được dự báo thời lượng ngay. Giao diện điều phối tự làm mới nên thấy yêu cầu gần như tức thì."
 
-> Chọn "Khẩn cấp" thay vì "Bình thường": giao diện điều phối đang hiển thị sai nhãn mức ưu tiên 2 thành "Cao" (lỗi nhãn ở backend, không sửa vì đã freeze).
+> Chọn "Khẩn cấp" thay vì "Bình thường": giao diện điều phối đang hiển thị sai nhãn mức ưu tiên 2 thành "Cao" (lỗi nhãn ở hàm `_priority_label` trong `backend/app/api/v1/coordinator.py`; ở Cổng khách hàng mức 2 là "Bình thường"; chưa sửa).
 
 ---
 
@@ -83,7 +83,7 @@
 - Thẻ yêu cầu hiển thị **thời lượng AI dự báo** bên cạnh **định mức chuẩn 45 phút**. Với `complexity_level = 3` và có thiết bị chuyên dụng, dự báo cao hơn định mức.
 - Model version `v1.1.0` (Random Forest).
 
-**Lời thuyết minh:** "Nếu lập lịch theo định mức cố định 45 phút, ca này sẽ bị xếp thiếu thời gian và gây trễ dây chuyền cho ca sau. Mô hình học máy dự báo theo loại dịch vụ, độ phức tạp, thiết bị, mức ưu tiên, khu vực và khung giờ. Trên phân phối gốc của thực nghiệm robustness, MAE của mô hình là 4,39 ± 0,47 phút, so với 12,90 ± 0,27 phút nếu dùng định mức cố định."
+**Lời thuyết minh:** "Nếu lập lịch theo định mức cố định 45 phút, ca này sẽ bị xếp thiếu thời gian và gây trễ dây chuyền cho ca sau. Mô hình học máy dự báo theo loại dịch vụ, độ phức tạp, thiết bị, mức ưu tiên, khu vực và khung giờ. Trên tập kiểm thử, MAE của mô hình Random Forest là 4,71 phút, so với 12,33 phút nếu dùng định mức cố định, tức giảm 61,8% sai số."
 
 **Câu hỏi hội đồng có thể hỏi:** *Nếu model lỗi thì sao?* → Hệ thống fallback theo quy tắc nghiệp vụ (định mức × hệ số độ phức tạp, +12 phút nếu có thiết bị chuyên dụng) và ghi `source = business_rule_fallback` (có test `test_safe_fallback_mechanism`).
 
@@ -91,7 +91,7 @@
 
 ## Bước 3. Lọc ràng buộc cứng và DSS Top-K có giải trình
 
-**Thao tác:** trên cùng màn hình, xem danh sách ứng viên top-k; bấm **"Xem chi tiết 6 điều kiện"** và mở breakdown điểm của ứng viên hạng 1 và hạng 2.
+**Thao tác:** trên cùng màn hình, xem danh sách ứng viên top-k; bấm **"Xem 6 điều kiện"** và mở breakdown điểm của ứng viên hạng 1 và hạng 2.
 
 **Kết quả mong đợi:**
 - Banner **"Thỏa mãn 6/6 ràng buộc cứng"** cho các ứng viên hợp lệ: H1 kỹ năng, H2 active, H3 ca làm/nghỉ phép, H4 không trùng lịch, H5 đủ thời gian di chuyển, H6 trần tải 480 phút/ngày.
@@ -107,12 +107,12 @@
 ## Bước 4. Điều phối viên override / xác nhận – con người ra quyết định cuối
 
 **Thao tác 4a – Override (với yêu cầu vừa tạo):**
-1. Bấm **"Can thiệp / Đổi ứng viên (Override)"**.
+1. Bấm **"Đổi ứng viên"**.
 2. Chọn ứng viên hạng 2.
 3. Chọn lý do **"Khách hàng quen chỉ định đích danh"** (`customer_request`), ghi chú "Người nhà yêu cầu điều dưỡng quen".
 4. Bấm **"Xác nhận Can thiệp Phân công"**.
 
-**Thao tác 4b – Confirm (với một yêu cầu seed khác):** chọn một yêu cầu trong hàng đợi, bấm **"Chấp thuận Đề xuất này"**.
+**Thao tác 4b – Confirm (với một yêu cầu seed khác):** chọn một yêu cầu trong hàng đợi, bấm **"Chấp thuận đề xuất"** → **"Xác nhận Phân công"**.
 
 **Kết quả mong đợi:**
 - Hai yêu cầu chuyển khỏi hàng đợi, trạng thái `assigned`; phân công `confirmed`.
@@ -123,17 +123,18 @@
 
 **Lời thuyết minh:** "AI chỉ đề xuất. Điều phối viên có quyền chấp nhận hoặc thay đổi, nhưng khi thay đổi phải chọn một trong 6 lý do chuẩn hóa. Dữ liệu này cho phép đo tỷ lệ chọn Top-1 và phân tích lý do override."
 
-**Thao tác 4c (tùy chọn) – chứng minh ràng buộc vẫn được kiểm tra khi sửa tay:** trên Bảng điều phối, kéo một ca sang 12:00–13:00 (giờ nghỉ trưa). Hệ thống báo "Không thể đổi lịch: H3: … nằm ngoài ca làm việc đăng ký" và ca giữ nguyên giờ cũ. Thuyết minh: "Mọi phân công, kể cả override hay kéo thả đổi giờ, đi qua cùng bộ kiểm tra 6 ràng buộc cứng mà DSS dùng để lọc ứng viên, nên điều phối viên không thể tạo ra lịch không khả thi."
+**Thao tác 4c (tùy chọn) – chứng minh ràng buộc vẫn được kiểm tra khi sửa tay:** trên Bảng điều phối, bấm vào ca chăm sóc vết thương vừa xếp → tab **"Đổi nhân sự"** → chọn **Lê Hoàng Nam** → chọn lý do → **"Xác nhận Đổi Nhân sự"**. Hệ thống báo "Không thể đổi nhân sự: H1: Thiếu kỹ năng bắt buộc …" và ca giữ nguyên người cũ. Thuyết minh: "Mọi phân công, kể cả khi điều phối viên đổi người, đi qua cùng bộ kiểm tra 6 ràng buộc cứng mà DSS dùng để lọc ứng viên, nên điều phối viên không thể giao ca cho người không đủ điều kiện."
 
 ---
 
 ## Bước 5. OR-Tools tối ưu toàn ngày
 
-**Thao tác:** vào **Báo cáo & Kiểm toán** (`/reports`) → khu vực **Bộ giải Tối ưu (Solver)** → giữ trọng số mặc định → **"Chạy Tối ưu Lộ trình & Cân bằng Tải"** → xem so sánh trước/sau → **"Áp dụng Lịch trình Tối ưu"**.
+**Thao tác:** vào **Báo cáo & Kiểm toán** (`/reports`) → khu vực **Bộ giải Tối ưu (Solver)** → giữ trọng số mặc định → **"Chạy Tối ưu Lộ trình & Cân bằng Tải"** → bấm **"Mở rộng Nhật ký Kiểm toán Can thiệp…"** ở cuối khung để xem so sánh trước/sau → **"Áp dụng Lịch trình Tối ưu"**.
 
 **Kết quả mong đợi:**
 - Bộ giải xếp các yêu cầu còn chờ của ngày mai cùng lúc, có tôn trọng các phân công đã chốt ở bước 4.
 - Hiển thị số yêu cầu được xếp / không xếp được (kèm lý do), tổng quãng đường, độ lệch tải, runtime.
+- Chạy lại nhiều lần thì chỉ phương án mới nhất còn hiệu lực. Khi áp dụng, từng ca được kiểm tra lại H1–H6; ca không còn đạt bị bỏ ra và yêu cầu quay về hàng chờ, có thông báo lý do.
 - Một `schedule_version` mới được lưu (mã dạng `V<yyyymmdd>-<n>`), chứa thuật toán, tham số, objective và runtime.
 
 **Lời thuyết minh:** "Khác với bước 3 chọn từng yêu cầu độc lập, CP-SAT xét tất cả yêu cầu trong ngày một lúc, được phép dời giờ bắt đầu trong cửa sổ thời gian khách hàng chấp nhận, và có phạt nếu dời xa giờ mong muốn. Solver có time limit; runtime ở đây chỉ chứng minh bài toán xử lý được trong cấu hình thực nghiệm hiện tại."
@@ -149,7 +150,7 @@
 **Thao tác 6b:** vào **Bản đồ lộ trình** (`/routes`), chọn nhân viên được override ở bước 4.
 - Tour khép kín: Base → điểm 1 → điểm 2 → … → Base, có tổng km và phút di chuyển.
 
-**Lời thuyết minh về định tuyến (nói rõ, không né):** "Tọa độ trên bản đồ lấy từ CSDL. Khoảng cách lấy từ ma trận OSRM đã tính trước; chỉ khi thiếu cặp điểm mới dùng Haversine tất định (hệ số đường 1,3, 25 km/h). Trong bộ thực nghiệm đã freeze, 99,94% trong 353.659 truy vấn lấy từ OSRM và 0% rơi về Haversine. Đây là thời gian lái xe theo OSRM, chưa tính kẹt xe."
+**Lời thuyết minh về định tuyến (nói rõ, không né):** "Tọa độ trên bản đồ lấy từ CSDL. Trong bản demo, khoảng cách giữa khách và nhân viên mã 1–10 lấy từ bảng travel_matrix mẫu do seed_database.py nạp (khoảng cách giả lập theo chênh lệch mã); các cặp khác lấy từ cache OSRM hoặc gọi OSRM trực tuyến, chỉ khi không được mới dùng Haversine tất định (hệ số đường 1,3, 25 km/h). Bộ thực nghiệm đã freeze dùng ma trận OSRM tính trước: 99,94% trong 353.659 truy vấn lấy từ OSRM và 0% rơi về Haversine. Đó là thời gian lái xe theo OSRM, chưa tính kẹt xe."
 
 ---
 
@@ -201,7 +202,7 @@
 
 **Thao tác:** quay lại cửa sổ B, **Tổng quan vận hành** (`/overview`), tải lại trang. Có thể đối chiếu `GET /api/v1/coordinator/kpis` hoặc `GET /api/v1/dashboard/kpis` trên Swagger (Authorize bằng `coordinator1` hoặc `manager`).
 
-**Kết quả mong đợi:** 4 KPI chính thay đổi theo các thao tác vừa làm: tỷ lệ khả thi, số ca chờ, tổng thời gian di chuyển, độ lệch phân bổ tải. Phần Báo cáo hiển thị nhật ký override vừa tạo ở bước 4.
+**Kết quả mong đợi:** số ca chờ và độ lệch phân bổ tải thay đổi theo các thao tác vừa làm; phần Báo cáo hiển thị nhật ký override vừa tạo ở bước 4. Lưu ý khi thuyết minh: KPI đúng giờ hiện luôn 100% khi có ca và tổng thời gian di chuyển luôn bằng 0 (giới hạn đã biết của Dashboard), nên không dùng hai số này làm bằng chứng.
 
 **Lời kết (30 giây):** "Chúng ta vừa đi qua toàn bộ chuỗi: khách gửi yêu cầu → dự báo thời lượng bằng AI → lọc ràng buộc → đề xuất có giải trình → con người quyết định → tối ưu toàn cục → thực hiện và ghi kết quả → đo KPI. Kết quả định lượng của từng mắt xích nằm ở Chương 5 của báo cáo, sinh từ commit đã freeze `thesis-experiments-final`."
 
@@ -224,14 +225,15 @@
 
 ## Phụ lục B. Câu hỏi hội đồng nên chuẩn bị
 
-1. **Vì sao cần AI dự báo thời lượng, không dùng định mức mặc định?** Định mức cố định bỏ qua độ phức tạp, thiết bị, khu vực, khung giờ. Trên phân phối gốc, MAE giảm từ 12,90 ± 0,27 xuống 4,39 ± 0,47 phút (giảm 66,0%). Khi thay thời lượng thực tế vào, ở N = 150 lịch theo định mức chỉ còn 59,1% khả thi, lịch theo AI còn 97,7%.
+1. **Vì sao cần AI dự báo thời lượng, không dùng định mức mặc định?** Định mức cố định bỏ qua độ phức tạp, thiết bị, khu vực, khung giờ. Trên tập kiểm thử, MAE giảm từ 12,33 phút (định mức cố định) xuống 4,71 phút (Random Forest), tức giảm 61,8%. Thực nghiệm robustness, mô phỏng lại thời lượng thực tế 5 lần, cho kết quả cùng chiều: 12,90 ± 0,27 xuống 4,39 ± 0,47 phút. Số 4,71 lấy từ legacy_phase1/ablation_study_results.csv, tái lập với dataset và model ở commit 79337fe (120 ca test). Khi thay thời lượng thực tế vào, ở N = 150 lịch theo định mức chỉ còn 59,1% ca không trễ quá 15 phút, lịch theo AI còn 97,7%; tỷ lệ này tính trên số ca đã xếp được, không phải trên cả 150 yêu cầu.
 2. **Vai trò của AI, DSS và OR-Tools khác nhau thế nào?** AI dự báo *bao lâu*; DSS lọc ràng buộc và xếp hạng *ai* cho *một* yêu cầu, có giải trình để con người quyết; OR-Tools xếp *tất cả* yêu cầu trong ngày cùng lúc, được dời giờ trong cửa sổ khách chấp nhận. Cả ba dùng chung thời lượng dự báo và cùng bộ ràng buộc.
 3. **Ràng buộc cứng và mềm khác nhau thế nào?** Cứng (H1–H6: kỹ năng, active, ca làm/nghỉ phép, trùng lịch, thời gian di chuyển, trần 480 phút) vi phạm là loại ứng viên. Mềm (5 tiêu chí điểm SkillFit, TimeFit, Distance, Workload, Continuity và phạt dời giờ trong CP-SAT) chỉ ảnh hưởng thứ hạng.
 4. **Dữ liệu có phải thật không?** Không. Toàn bộ là synthetic có seed; thời lượng "thực tế" cũng sinh từ mô hình giả lập. Kết quả chứng minh cơ chế, không suy rộng sang vận hành thực tế.
-5. **Ablation, robustness, sensitivity chứng minh gì?** Ablation (lịch A định mức so với lịch B AI): AI giảm trễ và tăng khả thi từ N = 25 trở lên. Robustness: mô hình vẫn tốt hơn định mức trong 4 kịch bản synthetic perturbation (giảm MAE 47–63%), chỉ trong các kịch bản đã khảo sát. Sensitivity: 6 bộ trọng số DSS cho tỷ lệ khả thi gần như không đổi; ngưỡng trễ 10/15/20 phút không đổi kết luận (N = 150: B 92,9 / 97,7 / 99,3% so với A 49,5 / 59,1 / 66,3%).
+5. **Ablation, robustness, sensitivity chứng minh gì?** Ablation (lịch A định mức so với lịch B AI): AI giảm trễ và tăng khả thi từ N = 25 trở lên. Robustness: mô hình vẫn tốt hơn định mức trong 4 kịch bản synthetic perturbation (giảm MAE 47–63%), chỉ trong các kịch bản đã khảo sát. Sensitivity: 6 bộ trọng số DSS cho tỷ lệ khả thi gần như không đổi; ngưỡng trễ 10/15/20 phút không đổi kết luận (N = 150: B 92,9 / 97,7 / 99,3% so với A 49,5 / 59,1 / 66,3%). Khi so OR-Tools với Nearest Feasible và Weighted DSS: hai heuristic giữ đúng giờ hẹn, còn OR-Tools được dời giờ trong cửa sổ 90 phút, nên một phần chênh lệch đến từ việc dời giờ.
 6. **Giới hạn khái quát hóa?** Dữ liệu synthetic; khoảng cách là thời gian lái ô tô theo OSRM (99,94% trong 353.659 truy vấn), chưa tính kẹt xe và xe máy; ngưỡng 15 phút và trọng số DSS là tham số giả định; runtime chỉ đúng với cấu hình thực nghiệm; 10 nhân viên, nội thành Nha Trang.
-7. **Vì sao chọn Random Forest thay vì HistGradientBoosting?** Theo kết quả trên tập validation. Lưu ý: bảng so sánh mô hình chưa có CSV trong bộ freeze, cần thống nhất cách trình bày trước buổi bảo vệ.
+7. **Vì sao chọn Random Forest thay vì HistGradientBoosting?** Script train_duration_models.py chọn mô hình có MAE thấp nhất trên tập test (Random Forest 4,710 so với HistGradientBoosting 4,750; R² 0,9337 và 0,9344). Hai mô hình gần như ngang nhau. Đây là hạn chế phương pháp: lẽ ra phải chọn trên validation rồi mới báo cáo một lần trên test. Không trích API /ai/models/comparison vì số trong đó (4,39) là số gõ tay.
 8. **Nếu model lỗi thì sao?** Fallback quy tắc nghiệp vụ (định mức × (1 + 0,12 × (độ phức tạp − 1)), +12 phút nếu có thiết bị chuyên dụng), ghi `source = business_rule_fallback`.
-9. **Nếu điều phối viên sửa tay thì có tạo lịch không khả thi không?** Không. DSS, OR-Tools và mọi API ghi phân công (thủ công, override, kéo thả đổi giờ) dùng chung hàm `SchedulingEngine.check_hard_constraints`; vi phạm trả lỗi kèm mã H1–H6.
+9. **Nếu điều phối viên sửa tay thì có tạo lịch không khả thi không?** Không. DSS, OR-Tools và mọi API ghi phân công (thủ công, override, đổi nhân sự, áp dụng lịch tối ưu) dùng chung hàm `SchedulingEngine.check_hard_constraints`; vi phạm trả lỗi kèm mã H1–H6. Ngoài ra mỗi yêu cầu chỉ có một phân công đã xác nhận, và ca đã bắt đầu hoặc hoàn thành thì không sửa được (409).
 10. **Bảo mật và dữ liệu bệnh nhân?** Mọi API nghiệp vụ yêu cầu JWT và kiểm tra vai trò: khách hàng và nhân viên chỉ truy cập dữ liệu của chính mình (403 nếu khác), quản lý chỉ xem; có test tự động `test_auth_rbac.py`. Vẫn là mức demo: mật khẩu chung, `SECRET_KEY` mặc định, chưa có làm mới token, đổi mật khẩu hay nhật ký truy cập; chỉ dùng dữ liệu tổng hợp, triển khai thật phải bổ sung trước khi dùng dữ liệu bệnh nhân.
 11. **Làm sao tái lập kết quả?** Tag + manifest + một lệnh pipeline; CI xanh ở commit freeze và ở commit demo.
+12. **Mức ưu tiên ảnh hưởng thế nào đến đề xuất?** Hiện không ảnh hưởng: mức ưu tiên không nằm trong điểm DSS và không nằm trong hàm mục tiêu OR-Tools, chỉ dùng để hiển thị và sắp hàng đợi. Độ tin cậy 90% và 92% trên giao diện là số ghi cứng, không phải đầu ra của mô hình. Đây là hướng phát triển.

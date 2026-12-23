@@ -96,7 +96,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       severity: req.priority === 'Khẩn cấp' ? 'danger' : 'warning',
       targetRoute: '/recommendations',
       targetRequestId: req.id,
-      deadline: req.requestedWindow,
+      deadline: `${req.requestedDate ?? ''} ${req.requestedWindow}`,
     });
   });
 
@@ -342,7 +342,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         <PriorityBadge
                           priority={req.priority}
                           showCountdown={isUrgent}
-                          deadline={req.requestedWindow}
+                          deadline={`${req.requestedDate ?? ''} ${req.requestedWindow}`}
                         />
                       </div>
                       <div className="text-right shrink-0">
@@ -487,7 +487,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       {isUrgentVisit && (
                         <>
                           <PriorityBadge priority="Khẩn cấp" />
-                          <UrgentCountdownBadge deadline={visit.startTime} />
+                          {(visit.status === 'Confirmed' || visit.status === 'Proposed') && (
+                            <UrgentCountdownBadge deadline={`${visit.date ?? ''} ${visit.startTime}`} />
+                          )}
                         </>
                       )}
                     </div>

@@ -13,6 +13,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, require_roles, COORDINATOR_ROLES, OFFICE_VIEW_ROLES
+from app.api.constraints import (
+    confirm_schedule_version, ensure_assignment_editable, ensure_hard_constraints,
+    supersede_unapplied_plans,
+)
 from app.ai.routing import RoutingEngine
 from app.ai.scheduling import SchedulingEngine
 from app.models import (
@@ -202,6 +206,7 @@ def _build_assignment(a: Assignment) -> Dict[str, Any]:
     lon = float(req.lon) if req and req.lon is not None else (float(cust.lon) if cust and cust.lon is not None else 109.1967)
     return {
         "id": _asg_id(a.assignment_id),
+        "requestId": _req_id(a.request_id),
         "patientId": f"BN-{req.customer_id}" if req else "BN-0",
         "patientName": cust.full_name if cust else "",
         "patientAge": _age_from_dob(cust.date_of_birth) if cust else 0,
@@ -219,7 +224,12 @@ def _build_assignment(a: Assignment) -> Dict[str, Any]:
         "standardDurationMin": default_dur,
         "travelMinutes": 0,
         "distanceKm": 0,
-        "status": _status_label(a.assignment_status),
+        "status": _status_label(
+            "in_progress"
+            if a.assignment_status == "confirmed" and req and req.status == "in_progress"
+            else a.assignment_status
+        ),
+        "date": a.scheduled_start.astimezone(VN_TZ).date().isoformat(),
         "priority": _priority_label(req.priority if req else 2),
         "notes": a.explanation,
         "isConflict": False,
@@ -321,6 +331,7 @@ def _build_unassigned(req: ServiceRequest, db: Session, employees: List[Employee
         "serviceName": req.service.service_name if req.service else "",
         "serviceCategory": req.service.service_name if req.service else "",
         "requestedWindow": f"{_hhmm(req.preferred_start)} - {_hhmm(req.preferred_end)}",
+        "requestedDate": req.preferred_start.astimezone(VN_TZ).date().isoformat(),
         "windowStart": _hhmm(req.preferred_start),
         "windowEnd": _hhmm(req.preferred_end),
         "preferredStart": _hhmm(req.preferred_start),
@@ -339,6 +350,61 @@ def _build_unassigned(req: ServiceRequest, db: Session, employees: List[Employee
         "status": "Unassigned",
         "aiCandidates": feas + infeas,
     }
+
+
+def _suggest_free_slot(db: Session, a: Assignment) -> Optional[Dict[str, str]]:
+    """Tìm giờ khác trong ngày, cùng nhân viên, đạt đủ 6 ràng buộc; ưu tiên khung giờ khách chọn."""
+    req = a.request
+    if not req or not a.employee:
+        return None
+    dur = a.scheduled_end - a.scheduled_start
+    day = a.scheduled_start.astimezone(VN_TZ).date()
+    slots = [
+        datetime(day.year, day.month, day.day, 7, 0, tzinfo=VN_TZ) + timedelta(minutes=15 * i)
+        for i in range(48)
+    ]
+    in_window = [s for s in slots if req.preferred_start <= s and s + dur <= req.preferred_end]
+    others = sorted(
+        (s for s in slots if s not in in_window), key=lambda s: abs(s - req.preferred_start)
+    )
+    for s in in_window + others:
+        try:
+            ensure_hard_constraints(db, a.employee, req, s, s + dur, exclude_assignment=a)
+        except HTTPException:
+            continue
+        return {"start": _hhmm(s), "end": _hhmm(s + dur)}
+    return None
+
+
+def _conflicts(db: Session, day_asg: List[Assignment]) -> Dict[int, Dict[str, Any]]:
+    """Phát hiện ca trùng giờ của cùng nhân viên. Đánh dấu ca bắt đầu sau (ca cần dời)."""
+    found: Dict[int, Dict[str, Any]] = {}
+    by_emp: Dict[int, List[Assignment]] = {}
+    for a in day_asg:
+        if a.assignment_status in ("proposed", "confirmed"):
+            by_emp.setdefault(a.employee_id, []).append(a)
+    for items in by_emp.values():
+        items.sort(key=lambda a: (a.scheduled_start, a.assignment_id))
+        for i, later in enumerate(items):
+            earlier = next((x for x in items[:i] if later.scheduled_start < x.scheduled_end), None)
+            if earlier is None:
+                continue
+            overlap_end = min(earlier.scheduled_end, later.scheduled_end)
+            overlap = int((overlap_end - later.scheduled_start).total_seconds() / 60)
+            ereq = earlier.request
+            time_range = f"{_hhmm(earlier.scheduled_start)}–{_hhmm(earlier.scheduled_end)}"
+            slot = _suggest_free_slot(db, later)
+            found[later.assignment_id] = {
+                "conflictingAssignmentId": _asg_id(earlier.assignment_id),
+                "conflictingServiceName": ereq.service.service_name if ereq and ereq.service else "",
+                "conflictingPatientName": ereq.customer.full_name if ereq and ereq.customer else "",
+                "conflictingTimeRange": time_range,
+                "overlapMinutes": overlap,
+                "reason": f"Trùng với ca {_asg_id(earlier.assignment_id)} ({time_range}) của cùng nhân viên.",
+                "suggestedNewStart": slot["start"] if slot else None,
+                "suggestedNewEnd": slot["end"] if slot else None,
+            }
+    return found
 
 
 def _override_logs(assignments: List[Assignment]) -> List[Dict[str, Any]]:
@@ -365,7 +431,10 @@ def _build_state(db: Session, target: date, weights: Optional[Dict[str, float]] 
     w = weights or dict(DEFAULT_WEIGHTS)
     employees = db.execute(select(Employee).where(Employee.status == "active")).scalars().all()
     assignments = db.execute(select(Assignment)).scalars().all()
-    day_asg = [a for a in assignments if a.scheduled_start.astimezone(VN_TZ).date() == target]
+    day_asg = [
+        a for a in assignments
+        if a.scheduled_start.astimezone(VN_TZ).date() == target and a.assignment_status != "cancelled"
+    ]
     pending = db.execute(
         select(ServiceRequest).where(
             ServiceRequest.status.in_(["pending", "proposed"]),
@@ -378,7 +447,14 @@ def _build_state(db: Session, target: date, weights: Optional[Dict[str, float]] 
         ).scalars().all()
 
     staff_list = [_build_staff(e, day_asg, target, db) for e in employees]
-    asg_payload = [_build_assignment(a) for a in day_asg]
+    conflicts = _conflicts(db, day_asg)
+    asg_payload = []
+    for a in day_asg:
+        item = _build_assignment(a)
+        if a.assignment_id in conflicts:
+            item["isConflict"] = True
+            item["conflictDetail"] = conflicts[a.assignment_id]
+        asg_payload.append(item)
     unassigned = [_build_unassigned(r, db, employees, w) for r in pending]
     return {
         "targetDate": target.isoformat(),
@@ -403,7 +479,7 @@ def _kpi_payload(state: Dict[str, Any], db: Session) -> Dict[str, Any]:
             "confirmedVisits": len([a for a in asgs if a["status"] == "Confirmed"]),
             "proposedVisits": len([a for a in asgs if a["status"] == "Proposed"]),
             "unassignedCount": len(unassigned),
-            "conflictCount": 0,
+            "conflictCount": len([a for a in asgs if a["isConflict"]]),
             "slaOnTimePct": 100.0 if asgs else 0.0,
             "avgWorkloadPct": round(sum(s["workloadPct"] for s in staff) / len(staff), 1) if staff else 0,
             "totalTravelKm": 0,
@@ -607,6 +683,7 @@ def optimize_day(
     điều phối viên phải bấm áp dụng (/optimize/apply) thì lịch mới được xác nhận (human-in-the-loop)."""
     from app.models import ScheduleVersion
     target = _target_date(db, body.target_date)
+    supersede_unapplied_plans(db, target)
     baseline = _day_metrics(db, target)
     t0 = datetime.now()
     result = SchedulingEngine.optimize_schedule(
@@ -617,6 +694,8 @@ def optimize_day(
         allow_time_window=body.allow_time_window,
         window_minutes=90,
     )
+    if result.get("status") != "success":
+        db.rollback()  # không có phương án mới thì giữ nguyên phương án cũ
     elapsed = (datetime.now() - t0).total_seconds() * 1000
     optimized = _day_metrics(db, target)
     state = _build_state(db, target)
@@ -704,20 +783,10 @@ def apply_optimization(
     ver = db.get(ScheduleVersion, body.schedule_version_id)
     if not ver:
         raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản lịch")
-    now_utc = datetime.now(timezone.utc)
-    asgs = db.execute(select(Assignment).where(Assignment.schedule_version_id == ver.schedule_version_id)).scalars().all()
-    confirmed = 0
-    for a in asgs:
-        if a.assignment_status == "proposed":
-            a.assignment_status = "confirmed"
-            a.confirmed_by = current_user.user_id  # body.confirmed_by giữ để tương thích, không dùng
-            a.confirmed_at = now_utc
-            confirmed += 1
-        if a.request:
-            a.request.status = "assigned"
-    db.commit()
+    confirmed, skipped = confirm_schedule_version(db, ver, current_user.user_id)
     target = body.target_date or ver.schedule_date
     state = _build_state(db, target)
+    state["skippedRequests"] = skipped
     state["confirmedCount"] = confirmed
     return state
 
@@ -731,12 +800,11 @@ class ResolveConflictIn(BaseModel):
 
 @router.post("/resolve-conflict", dependencies=[Depends(require_roles(COORDINATOR_ROLES))])
 def resolve_conflict(body: ResolveConflictIn, db: Session = Depends(get_db)):
-    from app.api.constraints import ensure_hard_constraints
-
     aid = _parse_entity_id(body.assignment_id)
     assign = db.get(Assignment, aid)
     if not assign:
         raise HTTPException(status_code=404, detail="Không tìm thấy phân công")
+    ensure_assignment_editable(db, assign)
     day = assign.scheduled_start.astimezone(VN_TZ).date()
 
     def parse_hm(hm: str) -> datetime:

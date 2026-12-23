@@ -91,6 +91,10 @@ interface UnifiedRequestItem {
   isReadyForAI: boolean;
 }
 
+/** Đồng hồ giờ hẹn chỉ có ý nghĩa khi ca chưa bắt đầu. */
+const isWaitingToStart = (rawStatus: string): boolean =>
+  rawStatus !== 'In-Progress' && rawStatus !== 'Completed';
+
 const formatDateVi = (isoDate: string): string => {
   if (!isoDate) return '';
   const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -254,7 +258,7 @@ export const CareRequestsPage: React.FC<CareRequestsPageProps> = ({
         patientPhone: r.patientPhone,
         serviceName: r.serviceName,
         serviceCategory: r.serviceCategory,
-        requestedDate: selectedDate,
+        requestedDate: r.requestedDate ?? selectedDate,
         requestedTime: r.requestedWindow,
         windowStart: winStart,
         windowEnd: winEnd,
@@ -276,7 +280,10 @@ export const CareRequestsPage: React.FC<CareRequestsPageProps> = ({
       };
     });
 
-    const fromAssigned: UnifiedRequestItem[] = assignments.map((a) => {
+    // Đề xuất chưa duyệt của yêu cầu còn trong hàng chờ: chỉ hiện dòng yêu cầu, không hiện hai lần
+    const pendingIds = new Set(unassignedRequests.map((r) => r.id));
+    const settledAssignments = assignments.filter((a) => !a.requestId || !pendingIds.has(a.requestId));
+    const fromAssigned: UnifiedRequestItem[] = settledAssignments.map((a) => {
       const formattedWard = displayWard(a.district);
       const checks = computeReadiness(
         [a.serviceCategory],
@@ -303,7 +310,7 @@ export const CareRequestsPage: React.FC<CareRequestsPageProps> = ({
         patientAge: a.patientAge,
         serviceName: a.serviceName,
         serviceCategory: a.serviceCategory,
-        requestedDate: selectedDate,
+        requestedDate: a.date ?? selectedDate,
         requestedTime: `${a.startTime} - ${a.endTime}`,
         windowStart: a.startTime,
         windowEnd: a.endTime,
@@ -708,8 +715,8 @@ export const CareRequestsPage: React.FC<CareRequestsPageProps> = ({
                       <td className="py-3.5 px-4">
                         <PriorityBadge
                           priority={row.priority}
-                          showCountdown={isUrgent}
-                          deadline={row.windowStart}
+                          showCountdown={isUrgent && isWaitingToStart(row.rawStatus)}
+                          deadline={`${row.requestedDate} ${row.windowStart}`}
                         />
                       </td>
 
@@ -845,8 +852,11 @@ export const CareRequestsPage: React.FC<CareRequestsPageProps> = ({
                       </span>
                       <PriorityBadge
                         priority={selectedDetail.priority}
-                        showCountdown={selectedDetail.priority === 'Khẩn cấp'}
-                        deadline={selectedDetail.windowStart}
+                        showCountdown={
+                          selectedDetail.priority === 'Khẩn cấp' &&
+                          isWaitingToStart(selectedDetail.rawStatus)
+                        }
+                        deadline={`${selectedDetail.requestedDate} ${selectedDetail.windowStart}`}
                       />
                       {renderCareRequestStatusBadge(selectedDetail.operationalStatus)}
                     </div>

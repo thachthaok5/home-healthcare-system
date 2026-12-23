@@ -13,6 +13,7 @@ import {
   DispatchAssignment,
   MedicalStaff,
   UnassignedRequest,
+  OverrideReasonCode,
 } from '../../types/healthcare';
 import {
   PageHeader,
@@ -20,6 +21,7 @@ import {
   PriorityBadge,
   CareFlowRoute,
 } from './SharedUI';
+import { OVERRIDE_REASONS } from './RecommendationsPage';
 
 export interface DispatchBoardPageProps {
   selectedDate: string;
@@ -34,7 +36,11 @@ export interface DispatchBoardPageProps {
     newEndTime: string,
     newStaffId?: string
   ) => Promise<void>;
-  onReassignVisit?: (assignmentId: string, newStaffId: string) => void;
+  onReassignVisit?: (
+    assignmentId: string,
+    newStaffId: string,
+    reasonCode: OverrideReasonCode
+  ) => Promise<boolean>;
   highlightedAssignmentId?: string | null;
   onClearHighlight?: () => void;
 }
@@ -68,6 +74,8 @@ export const DispatchBoardPage: React.FC<DispatchBoardPageProps> = ({
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<'details' | 'change' | 'constraints'>('details');
   const [reassignStaffId, setReassignStaffId] = useState<string>('');
+  const [reassignReason, setReassignReason] = useState<OverrideReasonCode>('time_constraint');
+  const [isReassigning, setIsReassigning] = useState<boolean>(false);
   const [isResolving, setIsResolving] = useState<boolean>(false);
 
   const zones = useMemo(() => {
@@ -127,15 +135,27 @@ export const DispatchBoardPage: React.FC<DispatchBoardPageProps> = ({
     setDrawerTab('details');
   };
 
+  const canReassign =
+    selectedAssignment?.status === 'Confirmed' || selectedAssignment?.status === 'Proposed';
+
+  const handleReassignAction = async () => {
+    if (!selectedAssignment || !onReassignVisit || !reassignStaffId) return;
+    setIsReassigning(true);
+    try {
+      // Bị từ chối (vi phạm ràng buộc) thì giữ ngăn mở để chọn người khác
+      const ok = await onReassignVisit(selectedAssignment.id, reassignStaffId, reassignReason);
+      if (ok) setSelectedAssignmentId(null);
+    } finally {
+      setIsReassigning(false);
+    }
+  };
+
   const handleResolveConflictAction = async () => {
-    if (!selectedAssignment || !selectedAssignment.conflictDetail) return;
+    const { suggestedNewStart, suggestedNewEnd } = selectedAssignment?.conflictDetail ?? {};
+    if (!selectedAssignment || !suggestedNewStart || !suggestedNewEnd) return;
     setIsResolving(true);
     try {
-      await onResolveConflict(
-        selectedAssignment.id,
-        selectedAssignment.conflictDetail.suggestedNewStart,
-        selectedAssignment.conflictDetail.suggestedNewEnd
-      );
+      await onResolveConflict(selectedAssignment.id, suggestedNewStart, suggestedNewEnd);
       setSelectedAssignmentId(null);
     } finally {
       setIsResolving(false);
@@ -761,6 +781,8 @@ export const DispatchBoardPage: React.FC<DispatchBoardPageProps> = ({
                       <p className="text-[12px] text-ink m-0">
                         {selectedAssignment.conflictDetail.reason}
                       </p>
+                      {selectedAssignment.conflictDetail.suggestedNewStart ? (
+                      <>
                       <div className="text-[12px] text-brand-600 font-medium tabular-nums">
                         Khung giờ điều chỉnh gợi ý: {selectedAssignment.conflictDetail.suggestedNewStart} –{' '}
                         {selectedAssignment.conflictDetail.suggestedNewEnd}
@@ -775,6 +797,12 @@ export const DispatchBoardPage: React.FC<DispatchBoardPageProps> = ({
                           ? 'Đang cập nhật khung giờ...'
                           : `Áp dụng Khung giờ Gợi ý (${selectedAssignment.conflictDetail.suggestedNewStart}–${selectedAssignment.conflictDetail.suggestedNewEnd})`}
                       </button>
+                      </>
+                      ) : (
+                        <div className="text-[12px] text-ink">
+                          Nhân viên này không còn khung giờ trống phù hợp trong ngày. Hãy đổi nhân sự cho ca này.
+                        </div>
+                      )}
                     </div>
                   )}
                 </>
@@ -798,17 +826,34 @@ export const DispatchBoardPage: React.FC<DispatchBoardPageProps> = ({
                         </option>
                       ))}
                   </select>
+                  <label className="block text-[12px] text-muted">
+                    Lý do đổi
+                    <select
+                      value={reassignReason}
+                      onChange={(e) => setReassignReason(e.target.value as OverrideReasonCode)}
+                      className="mt-1 w-full px-3 py-2 rounded-lg border border-line bg-white text-[13px] text-ink"
+                    >
+                      {OVERRIDE_REASONS.map((r) => (
+                        <option key={r.code} value={r.code}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {!canReassign && (
+                    <div className="text-[12px] text-muted">
+                      Ca đã bắt đầu hoặc đã hoàn thành nên không đổi nhân sự được.
+                    </div>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      if (onReassignVisit && reassignStaffId) {
-                        onReassignVisit(selectedAssignment.id, reassignStaffId);
-                        setSelectedAssignmentId(null);
-                      }
-                    }}
-                    className="w-full py-2 px-4 rounded-lg bg-brand-600 text-white text-[13px] font-semibold hover:bg-brand-700 cursor-pointer"
+                    disabled={
+                      !canReassign || isReassigning || reassignStaffId === selectedAssignment.staffId
+                    }
+                    onClick={handleReassignAction}
+                    className="w-full py-2 px-4 rounded-lg bg-brand-600 text-white text-[13px] font-semibold hover:bg-brand-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    Xác nhận Đổi Nhân sự
+                    {isReassigning ? 'Đang đổi nhân sự...' : 'Xác nhận Đổi Nhân sự'}
                   </button>
                 </div>
               )}

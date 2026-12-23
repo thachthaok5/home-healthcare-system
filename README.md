@@ -88,7 +88,7 @@ home-healthcare-system/
 │   │   ├── data/                   # duration_dataset.csv, routing_cache.json
 │   │   └── experiments/            # CSV kết quả + experiment_run_manifest.json + routing_audit_summary.json
 │   ├── scripts/                    # seed, build dataset, train, stress test, robustness, verify
-│   ├── tests/                      # pytest (8 file, 44 test)
+│   ├── tests/                      # pytest (10 file, 67 test)
 │   ├── .env.example
 │   └── requirements.txt
 ├── frontend/
@@ -292,8 +292,9 @@ python -m pytest tests/ -v
 | `test_routing.py` | Cache OSRM, fallback Haversine, trường hợp biên tọa độ |
 | `test_scheduling.py` | Chấm điểm DSS, gợi ý ứng viên, kiểm tra khả thi, OR-Tools toàn cục |
 | `test_end_to_end_flow.py` | Luồng khép kín: tạo request → dự báo → đề xuất → xác nhận → hoàn tất → actual duration |
-| `test_assignment_constraints.py` | Mọi đường ghi phân công (thủ công, override, kéo thả đổi giờ) bị chặn khi vi phạm H3 ngoài ca/nghỉ phép, H4 trùng lịch, H6 vượt tải, giờ kết thúc ≤ giờ bắt đầu; override không tự trùng chính ca |
+| `test_assignment_constraints.py` | Mọi đường ghi phân công (thủ công, override, đổi giờ qua API) bị chặn khi vi phạm H3 ngoài ca/nghỉ phép, H4 trùng lịch, H6 vượt tải, giờ kết thúc ≤ giờ bắt đầu; override không tự trùng chính ca |
 | `test_assignment_start.py` | Vòng trạng thái confirmed → bắt đầu ca (`in_progress`) → hoàn thành; chặn bắt đầu hai lần, ca chưa xác nhận; khóa địa chỉ/tọa độ theo hồ sơ |
+| `test_assignment_flow_rules.py` | Mỗi yêu cầu một phân công; ca đang làm hoặc đã xong không sửa được; chạy lại tối ưu thay phương án cũ; áp dụng bỏ ca trùng; cảnh báo trùng lịch; khách chỉ thấy nhân viên sau khi duyệt |
 | `test_auth_rbac.py` | Đăng nhập đúng/sai, `/auth/me`; 401 khi thiếu token; 403 khi khách hàng gọi API điều phối, xem/tạo dữ liệu của khách khác; nhân viên chỉ bắt đầu được ca của mình; MANAGER chỉ xem |
 
 Các test chọn ngày làm việc gần nhất có ca trực (bỏ Chủ nhật) qua hàm `pick_working_date` trong `tests/conftest.py`, nên không phụ thuộc ngày chạy. Test API đăng nhập thật qua `/api/v1/auth/login` (tiện ích `auth_headers(username)` và fixture `coordinator_headers`, `staff_headers`, `customer_headers` trong `conftest.py`), không tắt xác thực.
@@ -303,6 +304,7 @@ Các test chọn ngày làm việc gần nhất có ca trực (bỏ Chủ nhật
 | Tag `thesis-experiments-final` (`0d45975`) | 33/33 passed |
 | Tag `careflow-app-v1.0` (bản bảo vệ) | 44/44 passed |
 | `main` sau v1.0 (thêm đăng nhập JWT và phân quyền) | 57/57 passed |
+| Sau khi sửa lỗi rà soát flow (22/12/2026) | 67/67 passed |
 
 Bộ test case thủ công cho Cổng khách hàng và giao diện Điều phối (35 case, chạy ngày 19/12/2026: 33 đạt, không có lỗi chặn) được trình bày trong báo cáo, Chương 5.
 
@@ -327,7 +329,7 @@ Script tự kiểm tra không còn thay đổi chưa commit, tạo lại schema,
 |---|---|---|
 | 0. (Một lần, cần Internet) Tính trước ma trận OSRM | `python scripts/precompute_routing_matrix.py` | `artifacts/data/routing_matrix_benchmark.json.gz` |
 | 1. Sinh dataset ML | `python scripts/build_duration_dataset.py` | `artifacts/data/duration_dataset.csv` |
-| 2. Huấn luyện & so sánh model | `python scripts/train_duration_models.py` | `artifacts/models/duration_model_v1.joblib`, bảng MAE/RMSE/R² |
+| 2. Huấn luyện & so sánh model | `python scripts/train_duration_models.py` | `artifacts/models/duration_model_v1.joblib`, bảng MAE/RMSE/R² (mô hình được chọn theo MAE thấp nhất trên tập test) |
 | 3. Robustness AI (synthetic perturbation) | `python scripts/run_ai_robustness_test.py` | `ai_robustness_test_results.csv` |
 | 4. Stress test + Actual Duration + Sensitivity DSS + độ nhạy ngưỡng trễ 10/15/20 phút | `python scripts/run_stress_test.py` | `stress_test_*.csv`, `actual_duration_*.csv`, `dss_sensitivity_*.csv`, `delay_tolerance_sensitivity_*.csv`, `experiment_run_manifest.json`, `routing_audit_summary.json` |
 | 5. Kiểm tra nhất quán | `python scripts/verify_experiments.py` | Assert lại mean ± std, ràng buộc tải, logic trễ/overlap |
@@ -335,7 +337,7 @@ Script tự kiểm tra không còn thay đổi chưa commit, tạo lại schema,
 
 Xem chi tiết một lần chạy: `python scripts/inspect_single_run.py --load 25 --seed 42`.
 
-Bước 1–2 không nằm trong pipeline freeze: mô hình `duration_model_v1.joblib` đã được huấn luyện trước và được giữ nguyên. Thư mục `artifacts/experiments/legacy_phase1/` chứa kết quả giai đoạn 1, không thuộc bộ kết quả đã freeze.
+Bước 1–2 không nằm trong pipeline freeze: mô hình `duration_model_v1.joblib` đã được huấn luyện trước và được giữ nguyên. Thư mục `artifacts/experiments/legacy_phase1/` chứa kết quả giai đoạn 1, không do pipeline freeze sinh ra. Riêng `ablation_study_results.csv` là nguồn của số MAE chính trong báo cáo (Random Forest 4,71 phút so với 12,33 phút của định mức cố định, giảm 61,8%), tái lập với dataset và model ở commit 79337fe. Dataset và model hiện có trong repo được sinh lại ở b9d0ba7; chạy lại cho 4,80 so với 12,50 phút (giảm 61,6%).
 
 **Phạm vi đóng băng sau freeze.** `verify_experiments.py` kiểm tra không có thay đổi nào từ commit trong manifest tới HEAD ở các phần mà pipeline thực nghiệm dùng: `backend/app/ai`, `backend/app/models`, `backend/app/db`, `backend/app/core`, `backend/scripts`, `backend/requirements.txt`, `backend/artifacts/models`, `backend/artifacts/data`. Tầng API (`backend/app/api`, `backend/app/schemas`) và frontend không được script thực nghiệm nào import, nên được phép sửa sau freeze (bổ sung kiểm tra ràng buộc dùng chung, API bắt đầu ca, khóa địa chỉ); số liệu thực nghiệm không đổi. Bản thân `verify_experiments.py` được loại khỏi phép so sánh vì danh sách trên nằm trong chính file này.
 
@@ -347,7 +349,7 @@ Bước 1–2 không nằm trong pipeline freeze: mô hình `duration_model_v1.j
 | Commit được đánh tag (kết quả + báo cáo Word) | `0d45975e9eb18545ca3bf706037c85ecc0422497` |
 | Commit chạy pipeline (SHA ghi trong manifest) | `82e01f3c804aeca1ba0eed28220813cec95504af` |
 | Ngày chạy | 27/11/2026 15:11 |
-| Phiên bản ứng dụng bảo vệ | Tag `careflow-app-v1.0` trên `main`. Mã ứng dụng ở `21256f7` (CI [run 50502262425](https://github.com/thachthaok5/home-healthcare-system/actions/runs/50502262425)); commit gắn tag chỉ thêm README và kịch bản demo |
+| Phiên bản ứng dụng bảo vệ | Tag `careflow-app-v1.1` trên `main` (bản sửa lỗi rà soát flow 22/12/2026); `careflow-app-v1.0` giữ lại để đối chiếu (mã ứng dụng v1.0 ở `21256f7` (CI [run 50502262425](https://github.com/thachthaok5/home-healthcare-system/actions/runs/50502262425)); commit gắn tag v1.0 chỉ thêm README và kịch bản demo) |
 | Môi trường | Python 3.13, Linux x86_64, OR-Tools 9.15, scikit-learn 1.9.1 |
 | Nguồn định tuyến (353.659 truy vấn) | OSRM cache 99,94% · Haversine 0,00% · cùng vị trí 0,06% |
 
@@ -385,12 +387,17 @@ Kịch bản một luồng (Khách gửi yêu cầu trên Cổng khách hàng �
 - **Ngưỡng trễ 15 phút** dùng khi đánh giá Actual Duration là *ngưỡng dung sai được giả định trong kịch bản thực nghiệm* (tham số mô phỏng), không phải chuẩn y khoa.
 - **Runtime OR-Tools** đo trên cấu hình máy và time limit của thực nghiệm; chưa đủ để khẳng định đáp ứng vận hành thực tế.
 - **Xác thực và phân quyền.** Đăng nhập JWT (HS256, hạn 480 phút) và phân quyền theo vai trò đã gắn vào mọi API nghiệp vụ (mục [8](#8-tài-khoản-demo-và-phân-quyền)). Đây vẫn là mức demo: mật khẩu chung `123456`, `SECRET_KEY` mặc định trong code, token lưu ở `localStorage`, chưa có làm mới token, đổi mật khẩu, khoá tài khoản sau nhiều lần sai hay nhật ký truy cập. Chỉ dùng dữ liệu tổng hợp; triển khai thật cần bổ sung các phần này trước khi dùng dữ liệu bệnh nhân.
-- **Ràng buộc cứng khi sửa tay.** DSS, OR-Tools và các API ghi phân công (`/assignments/manual`, `/assignments/{id}/override`, `/coordinator/assign`, `/coordinator/resolve-conflict`) dùng chung `SchedulingEngine.check_hard_constraints`. Riêng `/coordinator/optimize/apply` xác nhận lịch OR-Tools mà không kiểm tra lại, nên nếu có phân công tay chen vào giữa lúc tối ưu và lúc áp dụng thì có thể trùng.
+- **Ràng buộc cứng khi sửa tay.** DSS, OR-Tools và các API ghi phân công (`/assignments/manual`, `/assignments/{id}/override`, `/coordinator/assign`, `/coordinator/resolve-conflict`) dùng chung `SchedulingEngine.check_hard_constraints`. `/coordinator/optimize/apply` kiểm tra lại từng ca trước khi xác nhận: ca không còn đạt bị bỏ ra (`skippedRequests`) và yêu cầu quay về hàng chờ. Khung giờ khách chọn chưa phải ràng buộc cứng khi dời ca bằng API.
 - **Tạo yêu cầu** được lưu vào CSDL qua Cổng khách hàng (`/portal` → `POST /api/v1/service-requests`). Form "Tạo yêu cầu" trong giao diện điều phối (`/requests`) chưa lưu xuống CSDL.
 - **Bắt đầu ca và ghi kết quả** thực hiện trên trang nhân viên `/staff` (gọi `POST /api/v1/assignments/{id}/start` và `/result`). Nhân viên chỉ thao tác được ca của mình; API bắt đầu ca chưa so với giờ hẹn. Trang nhân viên chưa có bản đồ và thông báo.
 - **Trạng thái "Đang thực hiện"** do backend ghi (`in_progress`) khi nhân viên bắt đầu ca. Nếu đã tới giờ hẹn mà chưa bắt đầu, Cổng chỉ hiện "Dự kiến đang thực hiện".
 - **Địa chỉ chăm sóc.** Mỗi khách hàng một địa chỉ hồ sơ đã có tọa độ; bộ lập lịch tính khoảng cách theo tọa độ hồ sơ, nên Cổng khóa địa chỉ và API ghi đè `address/latitude/longitude` theo hồ sơ. Chưa hỗ trợ nhiều địa chỉ hoặc geocode địa chỉ mới. Mã phường vẫn lấy theo dữ liệu gửi lên.
+- **Chưa hỗ trợ:** khách tự đổi giờ hoặc hủy yêu cầu, nhân viên nghỉ đột xuất và tìm người thay, màn hình quản trị tài khoản và danh mục.
 - **Chủ nhật.** Nhân viên seed không có ca Chủ nhật; Cổng khóa Chủ nhật trên lịch và API `POST /service-requests` từ chối ngày Chủ nhật (400).
+- **Khoảng cách trong bản demo.** Cặp khách–nhân viên mã 1–10 lấy từ bảng `travel_matrix` mẫu do `seed_database.py` nạp (khoảng cách giả lập theo chênh lệch mã); các cặp khác dùng cache/OSRM trực tuyến, thiếu mạng thì Haversine; số 99,94% OSRM chỉ đúng cho bộ thực nghiệm. Một lần gọi OSRM trực tuyến khi demo có thể ghi thêm vào `artifacts/data/routing_cache.json`.
+- **Mức ưu tiên** không nằm trong điểm DSS và hàm mục tiêu OR-Tools.
+- **Dashboard:** KPI đúng giờ luôn 100% khi có ca, tổng di chuyển luôn 0; độ tin cậy 90%/92% là số ghi cứng.
+- **API `/ai/models/comparison`** trả bảng số gõ tay (MAE 4,39), khác số chính 4,71.
 
 ---
 

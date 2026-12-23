@@ -54,12 +54,23 @@ const NEW_CARD_HIGHLIGHT_MS = 3_000;
 const MOBILE_QUERY = '(max-width: 768px)';
 
 /** Khung giờ nhanh: chỉ điền sẵn giờ bắt đầu/kết thúc, người dùng vẫn sửa được. */
-const QUICK_SLOTS: { label: string; start: number; end: number }[] = [
-  { label: 'Sáng 08:00–10:00', start: 8, end: 10 },
-  { label: 'Trưa 11:00–13:00', start: 11, end: 13 },
-  { label: 'Chiều 14:00–16:00', start: 14, end: 16 },
-  { label: 'Tối 17:00–19:00', start: 17, end: 19 },
+const QUICK_SLOTS: { name: string; start: string; end: string }[] = [
+  { name: 'Sáng', start: '08:00', end: '10:00' },
+  { name: 'Gần trưa', start: '09:30', end: '11:30' },
+  { name: 'Chiều', start: '14:00', end: '16:00' },
+  { name: 'Cuối chiều', start: '15:30', end: '17:30' },
 ];
+
+/** Ca làm của nhân viên (theo dữ liệu seed). Ngoài các khung này không có ai nhận ca. */
+const WORK_SHIFTS: { start: string; end: string }[] = [
+  { start: '07:30', end: '11:30' },
+  { start: '13:30', end: '17:30' },
+];
+
+const toMinutes = (hhmm: string): number => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+};
 
 function useIsMobile(): boolean {
   const [isMobile, setIsMobile] = useState<boolean>(() =>
@@ -491,11 +502,11 @@ export const CustomerPortal: React.FC = () => {
     };
   }, [isTodaySelected]);
 
-  const applyQuickSlot = (startHour: number, endHour: number) => {
+  const applyQuickSlot = (start: string, end: string) => {
     const base = dayjs().second(0).millisecond(0);
     form.setFieldsValue({
-      start_time: base.hour(startHour).minute(0),
-      end_time: base.hour(endHour).minute(0),
+      start_time: base.startOf('day').add(toMinutes(start), 'minute'),
+      end_time: base.startOf('day').add(toMinutes(end), 'minute'),
     });
     void form.validateFields(['start_time', 'end_time']).catch(() => undefined);
   };
@@ -852,10 +863,8 @@ export const CustomerPortal: React.FC = () => {
 
   const activeSlot = QUICK_SLOTS.find(
     (slot) =>
-      watchedStartTime?.hour() === slot.start &&
-      watchedStartTime?.minute() === 0 &&
-      watchedEndTime?.hour() === slot.end &&
-      watchedEndTime?.minute() === 0
+      watchedStartTime?.format('HH:mm') === slot.start &&
+      watchedEndTime?.format('HH:mm') === slot.end
   );
 
   const summaryDate =
@@ -1003,20 +1012,16 @@ export const CustomerPortal: React.FC = () => {
                   className="grid grid-cols-4 gap-1.5 mb-1.5 min-[769px]:mb-4"
                 >
                   {QUICK_SLOTS.map((slot) => {
-                    const passed = isTodaySelected && dayjs().hour() >= slot.start;
-                    const active =
-                      watchedStartTime?.hour() === slot.start &&
-                      watchedStartTime?.minute() === 0 &&
-                      watchedEndTime?.hour() === slot.end &&
-                      watchedEndTime?.minute() === 0;
-                    const [name, range] = slot.label.split(' ');
+                    const passed = isTodaySelected && dayjs().format('HH:mm') >= slot.start;
+                    const active = activeSlot === slot;
+                    const range = `${slot.start}–${slot.end}`;
                     return (
                       <button
-                        key={slot.label}
+                        key={slot.name}
                         type="button"
                         role="radio"
                         aria-checked={active}
-                        aria-label={slot.label}
+                        aria-label={`${slot.name} ${range}`}
                         disabled={passed}
                         onClick={() => applyQuickSlot(slot.start, slot.end)}
                         className={`cf-option cf-chip rounded-lg px-1 text-center min-w-0 ${
@@ -1024,12 +1029,12 @@ export const CustomerPortal: React.FC = () => {
                         } ${active ? 'is-selected' : ''}`}
                       >
                         <span className={`${isMobile ? 'block' : ''} text-[13px] font-semibold text-ink leading-tight`}>
-                          {name}
+                          {slot.name}
                         </span>
                         <span
                           className={`${isMobile ? 'block mt-0.5' : ''} text-[11.5px] text-muted tabular-nums leading-tight whitespace-nowrap`}
                         >
-                          {isMobile ? `${slot.start}–${slot.end}h` : range}
+                          {range}
                         </span>
                       </button>
                     );
@@ -1070,7 +1075,27 @@ export const CustomerPortal: React.FC = () => {
                   <Form.Item
                     name="start_time"
                     label="Từ"
-                    rules={[{ required: true, message: 'Chọn giờ bắt đầu.' }]}
+                    dependencies={['service_id']}
+                    rules={[
+                      { required: true, message: 'Chọn giờ bắt đầu.' },
+                      {
+                        validator(_, value: Dayjs | undefined) {
+                          if (!value || !selectedService) return Promise.resolve();
+                          const startMins = value.hour() * 60 + value.minute();
+                          const endMins = startMins + selectedService.default_duration;
+                          const fits = WORK_SHIFTS.some(
+                            (w) => startMins >= toMinutes(w.start) && endMins <= toMinutes(w.end)
+                          );
+                          return fits
+                            ? Promise.resolve()
+                            : Promise.reject(
+                                new Error(
+                                  'Không có nhân viên làm giờ này. Dịch vụ cần nằm trọn trong 07:30–11:30 hoặc 13:30–17:30.'
+                                )
+                              );
+                        },
+                      },
+                    ]}
                   >
                     <TimePicker
                       style={{ width: '100%' }}

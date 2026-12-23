@@ -4,7 +4,7 @@ import App from './App.tsx';
 import CustomerPortal from './components/portal/CustomerPortal.tsx';
 import LoginPage from './components/auth/LoginPage.tsx';
 import StaffPage from './components/staff/StaffPage.tsx';
-import { getAuth, homePathForRole } from './lib/api';
+import { AUTH_STORAGE_KEY, getAuth, homePathForRole } from './lib/api';
 import 'leaflet/dist/leaflet.css';
 import './index.css';
 
@@ -48,6 +48,29 @@ function resolveArea(): Area | null {
 }
 
 const area = resolveArea();
+
+/**
+ * Đồng bộ phiên giữa các tab: token lưu chung trong localStorage của trình duyệt.
+ * Khi tab khác đăng nhập tài khoản khác hoặc đăng xuất, tab này báo ngắn rồi tải lại
+ * để chạy lại điều hướng theo vai trò (tránh giao diện vai trò cũ gửi token vai trò mới).
+ */
+const sessionUserAtLoad = getAuth()?.user.username ?? null;
+window.addEventListener('storage', (e: StorageEvent) => {
+  if (e.key !== AUTH_STORAGE_KEY && e.key !== null) return;
+  const nowUser = getAuth()?.user.username ?? null;
+  if (nowUser === sessionUserAtLoad) return;
+  const notice = document.createElement('div');
+  notice.setAttribute('role', 'alert');
+  notice.textContent = nowUser
+    ? `Phiên đăng nhập đã thay đổi ở tab khác (tài khoản ${nowUser}). Đang tải lại trang…`
+    : 'Phiên đăng nhập đã thay đổi ở tab khác (đã đăng xuất). Đang tải lại trang…';
+  notice.style.cssText =
+    'position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:2000;background:#15334A;color:#fff;' +
+    'padding:10px 16px;border-radius:10px;border:2px solid #F27A1A;font:600 13px Nunito,system-ui,sans-serif;' +
+    'box-shadow:0 8px 24px rgba(0,0,0,.2)';
+  document.body.appendChild(notice);
+  window.setTimeout(() => window.location.reload(), 1500);
+});
 
 createRoot(document.getElementById('root')!).render(
   <ConfigProvider
